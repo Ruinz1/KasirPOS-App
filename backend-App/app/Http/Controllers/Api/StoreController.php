@@ -24,9 +24,18 @@ class StoreController extends Controller
     /**
      * Create a new store (and set current user as owner)
      */
+    /**
+     * Daftar jenis usaha + modul bawaannya (untuk pemilih jenis usaha).
+     */
+    public function businessTypes()
+    {
+        return response()->json(Store::businessTypeOptions());
+    }
+
     public function store(Request $request) {
         $request->validate([
             'name' => 'required|string|max:255',
+            'business_type' => ['nullable', \Illuminate\Validation\Rule::in(Store::businessTypeKeys())],
             'location' => 'nullable|string',
             'image' => 'nullable|image|max:2048', // 2MB Max
             'latitude' => 'nullable|numeric|between:-90,90',
@@ -44,8 +53,12 @@ class StoreController extends Controller
 
         $user = $request->user();
 
+        if (!$user->isOwner()) {
+            return response()->json(['message' => 'Hanya owner yang dapat membuat toko'], 403);
+        }
+
         if ($user->ownedStore()->exists()) {
-             return response()->json(['message' => 'User already owns a store'], 400);
+             return response()->json(['message' => 'Anda sudah punya toko. Tambah cabang lewat menu Outlet.'], 400);
         }
 
         $imagePath = null;
@@ -53,8 +66,12 @@ class StoreController extends Controller
             $imagePath = $request->file('image')->store('stores', 'public');
         }
 
+        $businessType = $request->input('business_type') ?: 'fnb';
+
         $store = Store::create([
             'name' => $request->name,
+            'business_type' => $businessType,
+            'queue_enabled' => Store::BUSINESS_TYPES[$businessType]['queue_default'],
             'location' => $request->location,
             'owner_id' => $user->id,
             'image' => $imagePath,
@@ -74,6 +91,8 @@ class StoreController extends Controller
         $user->store_id = $store->id;
         $user->save();
 
+        \App\Models\StoreRole::ensureDefaultsFor($user->id);
+
         return response()->json($store, 201);
     }
     
@@ -86,14 +105,20 @@ class StoreController extends Controller
             return response()->json(['message' => 'No store found'], 404);
         }
         
-        if (!$user->hasPermission('manage_capital') && !$user->isOwner()) {
+        if (!$user->isOwner() && !$user->hasPermission('manage_store') && !$user->hasPermission('manage_capital')) {
              return response()->json(['message' => 'Unauthorized'], 403);
         }
-        
+
+        if ($user->isAllStoresMode()) {
+            return response()->json(['message' => 'Anda sedang di mode "Semua Outlet". Pilih salah satu outlet untuk mengubah pengaturannya.'], 422);
+        }
+
         $store = Store::findOrFail($user->store_id);
-        
+
         $request->validate([
             'name' => 'required|string|max:255',
+            'business_type' => ['nullable', \Illuminate\Validation\Rule::in(Store::businessTypeKeys())],
+            'feature_overrides' => 'nullable',
             'location' => 'nullable|string',
             'image' => 'nullable|image|max:2048',
             'latitude' => 'nullable|numeric|between:-90,90',
@@ -138,6 +163,25 @@ class StoreController extends Controller
         }
         if ($request->has('parking_checkout_enabled')) {
             $data['parking_checkout_enabled'] = $request->boolean('parking_checkout_enabled');
+        }
+
+        // Jenis usaha & modul hanya boleh diubah owner.
+        if ($user->isOwner()) {
+            if ($request->filled('business_type')) {
+                $data['business_type'] = $request->input('business_type');
+            }
+            if ($request->has('feature_overrides')) {
+                // Dikirim sebagai JSON string (form multipart) atau array.
+                $raw = $request->input('feature_overrides');
+                $overrides = is_string($raw) ? json_decode($raw, true) : $raw;
+                $clean = [];
+                foreach ((array) ($overrides ?? []) as $key => $value) {
+                    if (in_array($key, Store::FEATURE_KEYS, true)) {
+                        $clean[$key] = filter_var($value, FILTER_VALIDATE_BOOLEAN);
+                    }
+                }
+                $data['feature_overrides'] = $clean ?: null;
+            }
         }
 
         if ($request->hasFile('image')) {

@@ -11,6 +11,12 @@ import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/hooks/use-toast';
 import { Store as StoreIcon, MapPin, Users, Save, Navigation, Crosshair, Truck, Info, Car, ClipboardList, Target, Receipt } from 'lucide-react';
 import { formatCurrency } from '@/utils/calculations';
+import { BusinessTypePicker } from '@/components/business/BusinessTypePicker';
+import { BusinessType, FEATURE_LABELS, FeatureKey, useBusinessTypes } from '@/lib/business';
+import { Layers } from 'lucide-react';
+
+type ToggleableFeature = Exclude<FeatureKey, 'queue'>;
+const TOGGLEABLE_FEATURES = Object.keys(FEATURE_LABELS) as ToggleableFeature[];
 
 interface StoreData {
     id: number;
@@ -66,6 +72,24 @@ export default function StorePage() {
     const [imageFile, setImageFile] = useState<File | null>(null);
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
     const [gettingLocation, setGettingLocation] = useState(false);
+    // Jenis usaha & modul aktif outlet ini
+    const [businessType, setBusinessType] = useState<BusinessType | ''>('');
+    const [features, setFeatures] = useState<Partial<Record<ToggleableFeature, boolean>>>({});
+    const { data: businessTypes = [] } = useBusinessTypes();
+    const allStoresMode = !!user?.view_all_stores;
+
+    // Ganti jenis usaha -> modul kembali ke bawaan jenis usaha tsb (+ saran antrian)
+    const handleBusinessTypeChange = (type: BusinessType) => {
+        setBusinessType(type);
+        const option = businessTypes.find(t => t.key === type);
+        if (option) {
+            const next: Partial<Record<ToggleableFeature, boolean>> = {};
+            TOGGLEABLE_FEATURES.forEach(k => { next[k] = !!option.features[k]; });
+            setFeatures(next);
+            setQueueEnabled(!!option.features.queue);
+        }
+    };
+    const featureOn = (key: ToggleableFeature) => !!features[key];
 
     // Access Control
     useEffect(() => {
@@ -111,6 +135,10 @@ export default function StorePage() {
             setTaxInclusive(store.tax_inclusive ?? false);
             setQueueEnabled(store.queue_enabled ?? true);
             setParkingCheckoutEnabled(store.parking_checkout_enabled ?? true);
+            setBusinessType((store.business_type as BusinessType) || 'fnb');
+            const current: Partial<Record<ToggleableFeature, boolean>> = {};
+            TOGGLEABLE_FEATURES.forEach(k => { current[k] = !!store.features?.[k]; });
+            setFeatures(current);
             if (store.image) {
                 setPreviewUrl(storageUrl(store.image));
             }
@@ -194,7 +222,16 @@ export default function StorePage() {
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault();
 
+        if (!businessType) {
+            toast({ title: 'Pilih jenis usaha', description: 'Jenis usaha menentukan fitur yang tampil', variant: 'destructive' });
+            return;
+        }
+
         const data = new FormData();
+        data.append('business_type', businessType);
+        if (store) {
+            data.append('feature_overrides', JSON.stringify(features));
+        }
         data.append('name', formData.name);
         data.append('location', formData.location);
         if (formData.latitude) data.append('latitude', formData.latitude);
@@ -254,6 +291,13 @@ export default function StorePage() {
                 </div>
             </div>
 
+            {allStoresMode && (
+                <div className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm flex items-start gap-2">
+                    <Layers className="w-4 h-4 mt-0.5 shrink-0" />
+                    <span>Anda sedang di mode <b>Semua Outlet</b>. Yang tampil di sini adalah outlet terakhir yang aktif. Pilih outlet di sidebar untuk mengubah pengaturannya.</span>
+                </div>
+            )}
+
             <div className="grid gap-6 md:grid-cols-2">
                 {/* ── Informasi Toko ── */}
                 <Card className="card-elevated md:col-span-2">
@@ -268,6 +312,39 @@ export default function StorePage() {
                     </CardHeader>
                     <CardContent>
                         <form onSubmit={handleSubmit} className="space-y-6">
+                            {/* ── Jenis Usaha ── */}
+                            <div className="space-y-2">
+                                <Label>Jenis Usaha *</Label>
+                                <p className="text-xs text-muted-foreground -mt-1">
+                                    {store ? 'Mengubah jenis usaha akan mengatur ulang modul di bawah ke bawaan jenis usaha tsb.' : 'Pilih jenis usaha Anda. Fitur aplikasi akan menyesuaikan (bisa diubah nanti).'}
+                                </p>
+                                <BusinessTypePicker value={businessType} onChange={handleBusinessTypeChange} showFeatures={!store} />
+                            </div>
+
+                            {store && (
+                                <div className="space-y-3 rounded-xl border border-border bg-secondary/20 p-4">
+                                    <div>
+                                        <p className="font-semibold text-sm">Modul Aktif</p>
+                                        <p className="text-xs text-muted-foreground">Nyalakan/matikan fitur sesuai kebutuhan outlet ini.</p>
+                                    </div>
+                                    <div className="grid md:grid-cols-2 gap-2">
+                                        {TOGGLEABLE_FEATURES.map(key => (
+                                            <div key={key} className="flex items-center justify-between gap-3 rounded-lg bg-background/60 border border-border p-3">
+                                                <div className="min-w-0">
+                                                    <p className="text-sm font-medium">{FEATURE_LABELS[key].label}</p>
+                                                    <p className="text-xs text-muted-foreground">{FEATURE_LABELS[key].description}</p>
+                                                </div>
+                                                <Switch
+                                                    checked={featureOn(key)}
+                                                    onCheckedChange={(v) => setFeatures(prev => ({ ...prev, [key]: v }))}
+                                                    aria-label={FEATURE_LABELS[key].label}
+                                                />
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
                             {/* Logo Upload */}
                             <div className="space-y-4">
                                 <div className="flex flex-col items-center justify-center p-4 border-2 border-dashed rounded-lg border-muted-foreground/25 hover:border-primary/50 transition-colors">
@@ -393,7 +470,7 @@ export default function StorePage() {
                             </div>
 
                             {/* ── Konfigurasi Ongkir ── */}
-                            <div className="space-y-3 rounded-xl border border-border bg-secondary/20 p-4">
+                            <div className={`space-y-3 rounded-xl border border-border bg-secondary/20 p-4 ${store && !featureOn('delivery') ? 'hidden' : ''}`}>
                                 <div className="flex items-center gap-2">
                                     <Truck className="w-4 h-4 text-primary" />
                                     <div>
@@ -456,7 +533,7 @@ export default function StorePage() {
                             </div>
 
                             {/* ── Konfigurasi Tarif Parkir ── */}
-                            <div className="space-y-3 rounded-xl border border-border bg-secondary/20 p-4">
+                            <div className={`space-y-3 rounded-xl border border-border bg-secondary/20 p-4 ${!featureOn('parking') ? 'hidden' : ''}`}>
                                 <div className="flex items-center gap-2">
                                     <Car className="w-4 h-4 text-primary" />
                                     <div>
@@ -515,7 +592,9 @@ export default function StorePage() {
                                     <div>
                                         <p className="font-semibold text-sm">Fitur Antrian</p>
                                         <p className="text-xs text-muted-foreground">
-                                            Nyalakan untuk menampilkan menu Antrian, Antrian Makanan & Antrian Minuman di sidebar
+                                            {featureOn('kitchen_queue')
+                                                ? 'Nyalakan untuk menampilkan menu Antrian, Antrian Makanan & Antrian Minuman di sidebar'
+                                                : 'Nyalakan untuk papan antrian pelanggan (mis. klinik, salon, bengkel)'}
                                         </p>
                                     </div>
                                 </div>
@@ -633,7 +712,7 @@ export default function StorePage() {
                             </div>
 
                             <div className="pt-2 flex justify-end">
-                                <Button type="submit" className="btn-primary" disabled={mutation.isPending}>
+                                <Button type="submit" className="btn-primary" disabled={mutation.isPending || (allStoresMode && !!store)}>
                                     <Save className="w-4 h-4 mr-2" />
                                     {store ? 'Simpan Perubahan' : 'Buat Toko'}
                                 </Button>

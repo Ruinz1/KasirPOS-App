@@ -1,10 +1,16 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, Fragment } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import api from '@/lib/api';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { formatCurrency, receiptTaxLabel } from '@/utils/calculations';
 import { groupByKitchenCategory, groupByKitchenCategoryName, shouldShowGroups, kitchenColorClasses } from '@/lib/kitchenCategory';
 import { useLocation } from 'react-router-dom';
+import { useBusiness } from '@/lib/business';
+import { getPosProfile, daysToExpiry } from '@/lib/posProfile';
+import { EditQueueOrderDialog } from '@/components/EditQueueOrderDialog';
+import { EditedBadge, OrderEditHistoryDialog } from '@/components/OrderEditHistoryDialog';
+import { History as HistoryIcon, Pencil } from 'lucide-react';
+import { groupByCategory, sortByMenuOrder, useMenuCategories } from '@/lib/menuCategories';
 import {
   Search,
   Coffee,
@@ -61,8 +67,15 @@ interface MenuItem {
   uses_ingredients?: boolean;
   status?: 'ready' | 'kosong' | 'pending';
   stock?: number;
-  current_stock?: number;
+  current_stock?: number | null;
   cogs?: number;
+  sku?: string | null;
+  barcode?: string | null;
+  unit?: string | null;
+  track_stock?: boolean;
+  expired_at?: string | null;
+  image?: string | null;
+  sort_order?: number | null;
   menu_ingredients?: Array<{
     id: number;                 // id baris menu_ingredient (identitas pilihan Tipe/opsional)
     inventory_item?: {          // null untuk opsi custom (tanpa stok)
@@ -164,13 +177,36 @@ export default function POSPage() {
   const [showReceipt, setShowReceipt] = useState(false);
   const [currentOrder, setCurrentOrder] = useState<Order | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'qris'>('cash');
+  // Jenis usaha: non-F&B tidak punya Dine In / meja, default langsung bawa pulang.
+  const { has: hasFeature, isFnb, itemLabel, loaded: businessLoaded, type: businessType, features: businessFeatures, typeLabel } = useBusiness();
+  const pos = getPosProfile(businessType, businessFeatures, itemLabel);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  // Apotek: data resep dokter (disimpan di catatan transaksi)
+  const [usePrescription, setUsePrescription] = useState(false);
+  const [prescriptionNo, setPrescriptionNo] = useState('');
+  const [doctorName, setDoctorName] = useState('');
+  // Klinik/apotek/jasa: tagihan diambil dari nomor Antrian Layanan
+  const [queueTicketId, setQueueTicketId] = useState<number | null>(null);
+  const [queueTicketCode, setQueueTicketCode] = useState<string | null>(null);
+  const dineInAvailable = hasFeature('dine_in');
+  const deliveryAvailable = hasFeature('delivery');
+  const defaultOrderType: 'dine_in' | 'takeaway' = dineInAvailable ? 'dine_in' : 'takeaway';
   const [orderType, setOrderType] = useState<'dine_in' | 'takeaway' | 'delivery'>('dine_in');
+  useEffect(() => {
+    if (businessLoaded && !dineInAvailable) {
+      setOrderType(prev => (prev === 'dine_in' ? 'takeaway' : prev));
+    }
+  }, [businessLoaded, dineInAvailable]);
   const [paidAmount, setPaidAmount] = useState<string>('');
   const [sendPointsWa, setSendPointsWa] = useState(true); // kirim info poin via WhatsApp setelah bayar
   const [loading, setLoading] = useState(true);
 
   const [showPendingList, setShowPendingList] = useState(false);
   const [settlingOrder, setSettlingOrder] = useState<Order | null>(null);
+  // Edit bon langsung dari dialog Bayar / Lunasi
+  const [showSettleEdit, setShowSettleEdit] = useState(false);
+  const [historyOrderId, setHistoryOrderId] = useState<number | null>(null);
+  const [listEditOrder, setListEditOrder] = useState<Order | null>(null);
 
   // Admin Store Selection
   const [stores, setStores] = useState<Store[]>([]);
@@ -368,6 +404,10 @@ export default function POSPage() {
 
   const getCategoryIcon = (category: string) => {
     const className = "w-6 h-6 text-primary";
+    if (!isFnb) {
+      const Icon = pos.icon;
+      return <Icon className={className} />;
+    }
     const lowerCat = category?.toLowerCase() || '';
     if (lowerCat === 'makanan') return <Utensils className={className} />;
     if (lowerCat === 'snack') return <Cookie className={className} />;
@@ -587,11 +627,23 @@ export default function POSPage() {
     }
   };
 
-  const categories = [...new Set(menuItems.map((m) => m.category))];
+  // Urutan kategori & menu mengikuti pengaturan "Urutan & Gambar" di halaman Menu
+  const { data: menuCategories = [] } = useMenuCategories(
+    isAdmin() ? selectedStoreId : null,
+    !isAdmin() || !!selectedStoreId,
+  );
+  const orderedMenu = sortByMenuOrder(menuItems, menuCategories);
+  const categories = [...new Set(orderedMenu.map((m) => m.category))];
+  const categoryInfo = (name: string) => menuCategories.find((c) => c.name.toLowerCase() === (name ?? '').toLowerCase());
+  const categoryCount = (name: string) => menuItems.filter((m) => m.category === name).length;
 
-  const filteredItems = menuItems
+  const filteredItems = orderedMenu
     .filter((item) => {
-      const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
+      const q = searchQuery.trim().toLowerCase();
+      const matchesSearch = !q
+        || item.name.toLowerCase().includes(q)
+        || (item.sku ?? '').toLowerCase().includes(q)
+        || (item.barcode ?? '') === searchQuery.trim();
       const matchesCategory = !selectedCategory || item.category === selectedCategory;
       return matchesSearch && matchesCategory;
     })
@@ -850,13 +902,28 @@ export default function POSPage() {
     }));
   };
 
+  /** Catatan transaksi: nomor antrian & data resep (tercetak di nota). */
+  const buildCustomerNotes = () => {
+    const parts: string[] = [];
+    if (queueTicketCode) parts.push(`Antrian ${queueTicketCode}`);
+    if (pos.prescription && usePrescription) {
+      parts.push(`Resep${prescriptionNo ? ` No. ${prescriptionNo}` : ''}${doctorName ? ` — dr. ${doctorName}` : ''}`);
+    }
+    return parts.length ? parts.join(' · ') : null;
+  };
+
   const clearCart = () => {
+    setUsePrescription(false);
+    setPrescriptionNo('');
+    setDoctorName('');
+    setQueueTicketId(null);
+    setQueueTicketCode(null);
     setCart([]);
     setCartOpen(false); // Mobile: kembali ke tampilan menu setelah keranjang dikosongkan
     setCustomerName('');
     setSelectedMember(null);
     setSelectedReward(null);
-    setOrderType('dine_in');
+    setOrderType(defaultOrderType);
     setPaidAmount('');
     setDeliveryInfo(null);
     setSelectedTableId(null);
@@ -946,7 +1013,7 @@ export default function POSPage() {
       title: confirmTitle,
       html: `
         <div class="text-left font-sans">
-          <div class="mb-4 p-3 rounded-lg border flex flex-col items-center justify-center ${orderType === 'takeaway' ? 'bg-yellow-100 dark:bg-yellow-900/30 border-yellow-200 dark:border-yellow-700/50' : 'bg-blue-100 dark:bg-blue-900/30 border-blue-200 dark:border-blue-700/50'}">
+          <div class="mb-4 p-3 rounded-lg border flex-col items-center justify-center ${isFnb ? 'flex' : 'hidden'} ${orderType === 'takeaway' ? 'bg-yellow-100 dark:bg-yellow-900/30 border-yellow-200 dark:border-yellow-700/50' : 'bg-blue-100 dark:bg-blue-900/30 border-blue-200 dark:border-blue-700/50'}">
              <span class="text-xs font-bold tracking-wider uppercase mb-1 ${orderType === 'takeaway' ? 'text-yellow-600 dark:text-yellow-400' : 'text-blue-600 dark:text-blue-400'}">Tipe Pesanan</span>
              <span class="text-xl font-extrabold ${orderType === 'takeaway' ? 'text-yellow-700 dark:text-yellow-300' : 'text-blue-700 dark:text-blue-300'}">
                ${orderType === 'takeaway' ? '📦 TAKE AWAY (BUNGKUS)' : '🍽️ DINE IN (MAKAN SINI)'}
@@ -1073,6 +1140,7 @@ export default function POSPage() {
           customer_name: customerName || null,
           order_type: orderType,
           items: formatOrderItemsPayload(cart),
+          edit_source: 'kasir',
         };
 
         const response = await api.put(`/orders/${editingOrderId}/items`, updatePayload);
@@ -1120,7 +1188,7 @@ export default function POSPage() {
         // 1. Kitchen Receipt (If needed) - Print First
         // 2. Then Open Payment Dialog (Langsung Bayar)
 
-        const needsKitchenPrint = addedKitchenItems.length > 0;
+        const needsKitchenPrint = pos.kitchenReceipt && addedKitchenItems.length > 0;
 
         if (needsKitchenPrint) {
           setAddedItemsForPrint(cart); // Use current cart content as "Added Items" representation
@@ -1164,6 +1232,8 @@ export default function POSPage() {
           paid_amount: paymentStatus === 'paid' ? (paidAmount ? parseFloat(paidAmount) : null) : null,
           send_points_wa: sendPointsWa,
           items: formatOrderItemsPayload(cart),
+          customer_notes: buildCustomerNotes(),
+          queue_ticket_id: queueTicketId,
           // Delivery data
           ...(orderType === 'delivery' && deliveryInfo ? {
             delivery_fee: deliveryInfo.delivery_fee,
@@ -1401,9 +1471,104 @@ export default function POSPage() {
     );
   }
 
+  const renderMenuCard = (item: MenuItem) => {
+                      const inCart = cart.find((c) => c.menuItem.id === item.id);
+                      const cartQty = inCart?.quantity || 0;
+                      const expDays = pos.showExpiry ? daysToExpiry(item.expired_at) : null;
+                      const isExpired = expDays !== null && expDays < 0;
+                      const isKosong = item.status === 'kosong' || isExpired;
+                      const isPending = item.status === 'pending';
+
+                      return (
+                        <div
+                          key={item.id}
+                          className={`menu-card relative ${inCart ? 'border-primary ring-1 ring-primary/20' : ''} ${isKosong ? 'opacity-50 cursor-not-allowed' : ''
+                            }`}
+                          onClick={() => !isKosong && addToCart(item)}
+                        >
+                          {item.image ? (
+                            <img
+                              src={storageUrl(item.image)}
+                              alt={item.name}
+                              className="w-full aspect-[4/3] object-cover rounded-lg mb-3 bg-secondary"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center mb-3">
+                              {getCategoryIcon(item.category)}
+                            </div>
+                          )}
+                          <h3 className="font-medium text-sm line-clamp-2">{item.name}</h3>
+                          <div className="flex items-center gap-1 mt-1 flex-wrap">
+                            <p className="text-xs text-muted-foreground">{item.category}</p>
+                            {item.kitchen_category && (
+                              <span className={`px-1.5 py-0.5 text-[10px] font-bold rounded border ${kitchenColorClasses(item.kitchen_category.color).badge}`}>
+                                {item.kitchen_category.name}
+                              </span>
+                            )}
+                            {item.status && (
+                              <span className={`px-1.5 py-0.5 text-[10px] font-semibold rounded ${item.status === 'ready' ? 'bg-success/10 text-success' :
+                                item.status === 'kosong' ? 'bg-destructive/10 text-destructive' :
+                                  'bg-warning/10 text-warning'
+                                }`}>
+                                {item.status === 'ready' ? 'Ready' : item.status === 'kosong' ? 'Kosong' : 'Pending'}
+                              </span>
+                            )}
+                            {/* Show stock if low? Or always? */}
+                            {expDays !== null && expDays <= 30 && (
+                              <span className={`px-1.5 py-0.5 text-[10px] font-semibold rounded ${isExpired ? 'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning'}`}>
+                                {isExpired ? 'Kedaluwarsa' : `ED ${expDays} hr`}
+                              </span>
+                            )}
+                            {pos.showStock && item.track_stock !== false && (
+                              <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+                                Stock: {item.current_stock ?? item.stock ?? 0}{item.unit ? ` ${item.unit}` : ''}
+                              </span>
+                            )}
+                          </div>
+
+                          {item.discount_percentage && item.discount_percentage > 0 ? (
+                            <div className="mt-2">
+                              <div className="flex items-center gap-1 mb-1">
+                                <span className="text-xs line-through text-muted-foreground">{formatCurrency(item.price)}</span>
+                                <span className="px-1 py-0.5 bg-destructive/10 text-destructive text-[10px] font-semibold rounded">-{item.discount_percentage}%</span>
+                              </div>
+                              <p className="font-bold text-destructive">{formatCurrency(getDiscountedPrice(item))}</p>
+                            </div>
+                          ) : (
+                            <p className="font-bold mt-2">{formatCurrency(item.price)}</p>
+                          )}
+
+                          {isKosong && (
+                            <div className="absolute inset-0 bg-background/80 rounded-lg flex items-center justify-center">
+                              <span className="text-xs font-semibold text-destructive">Tidak Tersedia</span>
+                            </div>
+                          )}
+
+                          {isPending && !isKosong && (
+                            <div className="mt-1">
+                              <p className="text-[10px] text-warning">⏱ Perlu waktu tunggu</p>
+                            </div>
+                          )}
+
+                          {inCart && !isKosong && (
+                            <div className="absolute top-2 right-2 w-6 h-6 bg-primary text-primary-foreground rounded-full flex items-center justify-center text-xs font-bold">
+                              {inCart.quantity}
+                            </div>
+                          )}
+                        </div>
+                      );
+  };
+
+  // Tampilkan per kategori (dengan judul) saat melihat "Semua" tanpa cari/urut abjad
+  const showGrouped = !selectedCategory && !searchQuery.trim() && !sortOrder && categories.length > 1;
+
   // Access Control Logic
   const isKaryawanWithKasir = isKaryawan() && user?.positions?.some(p => p.toLowerCase() === 'kasir');
-  const canAccessPOS = isAdmin() || isOwner() || isKaryawanWithKasir;
+  // Karyawan yang diberi role usaha oleh owner cukup punya izin "Akses Kasir / POS";
+  // karyawan tanpa role tetap memakai aturan lama (jabatan Kasir).
+  const hasPosRole = isKaryawan() && !!user?.store_role_id && hasPermission('manage_orders');
+  const canAccessPOS = isAdmin() || isOwner() || isKaryawanWithKasir || hasPosRole;
 
   if (!canAccessPOS) {
     return (
@@ -1485,6 +1650,7 @@ export default function POSPage() {
                               <div>
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <h3 className="font-bold text-lg">#{order.daily_number} - {order.customer_name || 'Tanpa Nama'}</h3>
+                                  <EditedBadge count={(order as any).edit_count} onClick={() => setHistoryOrderId(order.id)} />
                                   {/* Nomor meja supaya kasir tahu pesanan ini milik meja mana */}
                                   {orderTableNumber(order) ? (
                                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary text-primary-foreground text-xs font-bold">
@@ -1623,6 +1789,17 @@ export default function POSPage() {
                               <Plus className="w-4 h-4 mr-1" />
                               Tambah
                             </button>
+                            <button
+                              className="btn-outline px-4 py-2 text-sm"
+                              onClick={() => {
+                                setListEditOrder(order);
+                                setShowPendingList(false);
+                              }}
+                              title="Edit isi bon (jumlah, menu, catatan)"
+                            >
+                              <Pencil className="w-4 h-4 mr-1" />
+                              Edit
+                            </button>
                             {order.payment_status === 'pending' && (
                               <button
                                 className="btn-primary px-6 py-2"
@@ -1658,7 +1835,43 @@ export default function POSPage() {
             </DialogContent>
           </Dialog>
 
+          {/* Edit bon dari Daftar Pesanan Hari Ini — kembali ke daftar setelah selesai */}
+          <EditQueueOrderDialog
+            open={!!listEditOrder}
+            onOpenChange={(open) => {
+              if (!open) {
+                setListEditOrder(null);
+                setShowPendingList(true);
+              }
+            }}
+            order={listEditOrder}
+            source="kasir"
+            requireReason
+            onSuccess={() => fetchPendingOrders()}
+          />
+
           {/* Enhanced Settlement Dialog with Split Bill */}
+          <EditQueueOrderDialog
+            open={showSettleEdit}
+            onOpenChange={setShowSettleEdit}
+            order={settlingOrder}
+            source="kasir_bayar"
+            requireReason
+            onSuccess={async () => {
+              if (!settlingOrder) return;
+              try {
+                const { data } = await api.get(`/orders/${settlingOrder.id}`);
+                setSettlingOrder(data);
+                // Total berubah: nominal bayar diisi ulang oleh kasir
+                setPaidAmount('');
+              } catch {
+                setSettlingOrder(null);
+              }
+              fetchPendingOrders();
+            }}
+          />
+          <OrderEditHistoryDialog orderId={historyOrderId} onOpenChange={(open) => !open && setHistoryOrderId(null)} />
+
           <Dialog open={!!settlingOrder} onOpenChange={(open) => !open && setSettlingOrder(null)}>
             <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
               <DialogHeader>
@@ -1682,6 +1895,32 @@ export default function POSPage() {
                           Meja {orderTableNumber(settlingOrder)}
                         </span>
                       )}
+                    </div>
+
+                    {/* Edit bon cepat sebelum dibayar */}
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Item pesanan</p>
+                        {(settlingOrder as any).edit_count > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setHistoryOrderId(settlingOrder.id)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-warning/15 text-warning border border-warning/30 hover:bg-warning/25"
+                            title="Lihat riwayat edit bon"
+                          >
+                            <HistoryIcon className="w-3 h-3" /> Diedit {(settlingOrder as any).edit_count}×
+                          </button>
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8"
+                        onClick={() => setShowSettleEdit(true)}
+                      >
+                        <Pencil className="w-3.5 h-3.5 mr-1.5" /> Edit Pesanan
+                      </Button>
                     </div>
 
                     {/* Items List */}
@@ -2214,7 +2453,10 @@ export default function POSPage() {
             <div className="flex flex-wrap justify-between items-start gap-3 mb-4">
               <div>
                 <div className="flex items-center gap-3 mb-2">
-                  <h1 className="text-2xl font-display font-bold">Kasir</h1>
+                  <h1 className="text-2xl font-display font-bold">{pos.title}</h1>
+                  {!isFnb && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-primary/10 text-primary text-xs font-medium" title={pos.subtitle}>{typeLabel}</span>
+                  )}
                   {editingOrderId && (
                     <span className="px-3 py-1 bg-warning/20 text-warning text-xs font-bold rounded-full border border-warning/50">
                       MODE EDIT
@@ -2280,9 +2522,32 @@ export default function POSPage() {
                   <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
                   <Input
                     className="input-coffee pl-12"
-                    placeholder="Cari menu..."
+                    ref={searchInputRef}
+                    autoFocus={pos.scannerFocus}
+                    placeholder={pos.searchPlaceholder}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      // Scanner barcode mengetik kode lalu Enter: langsung masuk keranjang
+                      if (e.key !== 'Enter') return;
+                      const code = searchQuery.trim();
+                      if (!code) return;
+                      const match = menuItems.find(m => (m.barcode && m.barcode === code) || (m.sku && m.sku.toLowerCase() === code.toLowerCase()))
+                        ?? (filteredItems.length === 1 ? filteredItems[0] : undefined);
+                      if (match) {
+                        e.preventDefault();
+                        const expDays = pos.showExpiry ? daysToExpiry(match.expired_at) : null;
+                        if (match.status === 'kosong') {
+                          toast.error(`${match.name} stok habis`);
+                        } else if (expDays !== null && expDays < 0) {
+                          toast.error(`${match.name} sudah kedaluwarsa — tidak bisa dijual`);
+                        } else {
+                          addToCart(match);
+                        }
+                        setSearchQuery('');
+                        requestAnimationFrame(() => searchInputRef.current?.focus());
+                      }
+                    }}
                   />
                 </div>
 
@@ -2338,13 +2603,20 @@ export default function POSPage() {
                   {categories.map((cat) => (
                     <button
                       key={cat}
-                      className={`px-4 py-2 rounded-full text-sm font-medium transition-all ${selectedCategory === cat
+                      className={`pl-1.5 pr-4 py-1.5 rounded-full text-sm font-medium transition-all flex items-center gap-2 ${selectedCategory === cat
                         ? 'bg-primary text-primary-foreground'
                         : 'bg-secondary hover:bg-secondary/80'
                         }`}
                       onClick={() => setSelectedCategory(cat)}
+                      aria-pressed={selectedCategory === cat}
                     >
+                      {categoryInfo(cat)?.image ? (
+                        <img src={storageUrl(categoryInfo(cat)!.image!)} alt="" className="w-7 h-7 rounded-full object-cover bg-background" loading="lazy" />
+                      ) : (
+                        <span className="w-7 h-7 rounded-full bg-background/60 flex items-center justify-center [&>svg]:w-4 [&>svg]:h-4">{getCategoryIcon(cat)}</span>
+                      )}
                       {cat}
+                      <span className="text-xs opacity-70 tabular-nums">{categoryCount(cat)}</span>
                     </button>
                   ))}
                 </div>
@@ -2352,80 +2624,29 @@ export default function POSPage() {
                 {/* Menu Grid */}
                 <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                   {loading ? (
-                    <div className="col-span-full text-center py-12">Loading menu...</div>
+                    <div className="col-span-full text-center py-12">Memuat {pos.itemNoun}...</div>
                   ) : filteredItems.length === 0 ? (
-                    <div className="col-span-full text-center py-12 text-muted-foreground">Tidak ada menu ditemukan</div>
+                    <div className="col-span-full text-center py-12 text-muted-foreground">Tidak ada {pos.itemNoun} ditemukan</div>
                   ) : (
-                    filteredItems.map((item) => {
-                      const inCart = cart.find((c) => c.menuItem.id === item.id);
-                      const cartQty = inCart?.quantity || 0;
-                      const isKosong = item.status === 'kosong';
-                      const isPending = item.status === 'pending';
-
-                      return (
-                        <div
-                          key={item.id}
-                          className={`menu-card relative ${inCart ? 'border-primary ring-1 ring-primary/20' : ''} ${isKosong ? 'opacity-50 cursor-not-allowed' : ''
-                            }`}
-                          onClick={() => !isKosong && addToCart(item)}
-                        >
-                          <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center mb-3">
-                            {getCategoryIcon(item.category)}
-                          </div>
-                          <h3 className="font-medium text-sm line-clamp-2">{item.name}</h3>
-                          <div className="flex items-center gap-1 mt-1 flex-wrap">
-                            <p className="text-xs text-muted-foreground">{item.category}</p>
-                            {item.kitchen_category && (
-                              <span className={`px-1.5 py-0.5 text-[10px] font-bold rounded border ${kitchenColorClasses(item.kitchen_category.color).badge}`}>
-                                {item.kitchen_category.name}
-                              </span>
+                    showGrouped ? (
+                      groupByCategory(filteredItems, menuCategories).map((group) => (
+                        <Fragment key={group.name}>
+                          <div className="col-span-full flex items-center gap-3 pt-2 first:pt-0">
+                            {group.category?.image ? (
+                              <img src={storageUrl(group.category.image)} alt="" className="w-9 h-9 rounded-lg object-cover bg-secondary" loading="lazy" />
+                            ) : (
+                              <span className="w-9 h-9 rounded-lg bg-primary/10 flex items-center justify-center">{getCategoryIcon(group.name)}</span>
                             )}
-                            {item.status && (
-                              <span className={`px-1.5 py-0.5 text-[10px] font-semibold rounded ${item.status === 'ready' ? 'bg-success/10 text-success' :
-                                item.status === 'kosong' ? 'bg-destructive/10 text-destructive' :
-                                  'bg-warning/10 text-warning'
-                                }`}>
-                                {item.status === 'ready' ? 'Ready' : item.status === 'kosong' ? 'Kosong' : 'Pending'}
-                              </span>
-                            )}
-                            {/* Show stock if low? Or always? */}
-                            <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
-                              Stock: {item.current_stock ?? item.stock ?? 0}
-                            </span>
+                            <h2 className="font-display font-semibold text-lg">{group.name}</h2>
+                            <span className="text-xs text-muted-foreground">{group.items.length} {pos.itemNoun}</span>
+                            <span className="flex-1 border-t border-border" aria-hidden />
                           </div>
-
-                          {item.discount_percentage && item.discount_percentage > 0 ? (
-                            <div className="mt-2">
-                              <div className="flex items-center gap-1 mb-1">
-                                <span className="text-xs line-through text-muted-foreground">{formatCurrency(item.price)}</span>
-                                <span className="px-1 py-0.5 bg-destructive/10 text-destructive text-[10px] font-semibold rounded">-{item.discount_percentage}%</span>
-                              </div>
-                              <p className="font-bold text-destructive">{formatCurrency(getDiscountedPrice(item))}</p>
-                            </div>
-                          ) : (
-                            <p className="font-bold mt-2">{formatCurrency(item.price)}</p>
-                          )}
-
-                          {isKosong && (
-                            <div className="absolute inset-0 bg-background/80 rounded-lg flex items-center justify-center">
-                              <span className="text-xs font-semibold text-destructive">Tidak Tersedia</span>
-                            </div>
-                          )}
-
-                          {isPending && !isKosong && (
-                            <div className="mt-1">
-                              <p className="text-[10px] text-warning">⏱ Perlu waktu tunggu</p>
-                            </div>
-                          )}
-
-                          {inCart && !isKosong && (
-                            <div className="absolute top-2 right-2 w-6 h-6 bg-primary text-primary-foreground rounded-full flex items-center justify-center text-xs font-bold">
-                              {inCart.quantity}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })
+                          {group.items.map(renderMenuCard)}
+                        </Fragment>
+                      ))
+                    ) : (
+                      filteredItems.map(renderMenuCard)
+                    )
                   )}
                 </div>
               </>
@@ -2478,7 +2699,7 @@ export default function POSPage() {
             </div>
             <div className="flex flex-col gap-2">
               <div className="flex bg-muted/50 p-1 rounded-lg border border-border shadow-inner">
-                <button
+                {dineInAvailable && <button
                   className={`px-3 flex items-center gap-1.5 py-1.5 text-xs font-bold rounded-md transition-all ${
                     orderType === 'dine_in' 
                       ? 'bg-white dark:bg-gray-800 text-primary shadow-sm border border-border/50' 
@@ -2488,7 +2709,7 @@ export default function POSPage() {
                 >
                   <Coffee className="w-3.5 h-3.5" />
                   Dine In
-                </button>
+                </button>}
                 <button
                   className={`px-3 flex items-center gap-1.5 py-1.5 text-xs font-bold rounded-md transition-all ${
                     orderType === 'takeaway' 
@@ -2498,9 +2719,9 @@ export default function POSPage() {
                   onClick={() => { setOrderType('takeaway'); setDeliveryInfo(null); }}
                 >
                   <ShoppingBag className="w-3.5 h-3.5" />
-                  Takeaway
+                  {dineInAvailable ? 'Takeaway' : 'Langsung'}
                 </button>
-                <button
+                {deliveryAvailable && <button
                   className={`px-3 flex items-center gap-1.5 py-1.5 text-xs font-bold rounded-md transition-all ${
                     orderType === 'delivery' 
                       ? 'bg-white dark:bg-gray-800 text-blue-500 shadow-sm border border-border/50' 
@@ -2510,7 +2731,7 @@ export default function POSPage() {
                 >
                   <Truck className="w-3.5 h-3.5" />
                   Delivery
-                </button>
+                </button>}
               </div>
 
               {orderType === 'dine_in' && (
@@ -2584,11 +2805,37 @@ export default function POSPage() {
             {!selectedMember && (
               <Input
                 className="input-coffee bg-background py-2 md:py-3 text-sm"
-                placeholder="Nama Pembeli (opsional)"
+                placeholder={pos.customerPlaceholder}
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
                 disabled={isAdmin() && !selectedStoreId}
               />
+            )}
+            {pos.fromQueue && !isAdmin() && (
+              <QueueTicketPicker
+                selectedId={queueTicketId}
+                selectedCode={queueTicketCode}
+                customerNoun={pos.customerNoun}
+                onSelect={(t) => {
+                  setQueueTicketId(t?.id ?? null);
+                  setQueueTicketCode(t?.code ?? null);
+                  if (t?.customer_name && !selectedMember) setCustomerName(t.customer_name);
+                }}
+              />
+            )}
+            {pos.prescription && (
+              <div className="rounded-lg border border-border p-2 space-y-2">
+                <label className="flex items-center justify-between gap-2 text-sm">
+                  <span className="font-medium">Penebusan resep dokter</span>
+                  <input type="checkbox" className="h-4 w-4 accent-primary" checked={usePrescription} onChange={(e) => setUsePrescription(e.target.checked)} />
+                </label>
+                {usePrescription && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input className="h-9 text-sm" placeholder="No. resep" value={prescriptionNo} onChange={(e) => setPrescriptionNo(e.target.value)} aria-label="Nomor resep" />
+                    <Input className="h-9 text-sm" placeholder="Nama dokter" value={doctorName} onChange={(e) => setDoctorName(e.target.value)} aria-label="Nama dokter" />
+                  </div>
+                )}
+              </div>
             )}
             {/* Pilih Meja - hanya untuk Dine In dengan Sistem Meja aktif */}
             {orderType === 'dine_in' && useTableSystem && (
@@ -2692,7 +2939,7 @@ export default function POSPage() {
 
                     {/* Options Row */}
                     <div className="flex items-center gap-2 mb-3">
-                      <button
+                      {pos.perItemTakeaway && <button
                         onClick={() => toggleCartTakeaway(cartKey)}
                         className={`p-1.5 rounded-md flex items-center gap-1.5 text-xs font-medium transition-colors ${item.is_takeaway
                           ? 'bg-primary text-primary-foreground'
@@ -2702,7 +2949,7 @@ export default function POSPage() {
                       >
                         {item.is_takeaway ? <ShoppingBag className="w-3 h-3" /> : <Utensils className="w-3 h-3" />}
                         {item.is_takeaway ? 'Bungkus' : 'Makan'}
-                      </button>
+                      </button>}
 
                       <div className="flex-1 relative">
                         <div className="absolute left-2 top-1/2 -translate-y-1/2">
@@ -3031,9 +3278,9 @@ export default function POSPage() {
               )}
               {cartTax <= 0 && <div className="mb-5" />}
 
-              <p className="text-sm text-muted-foreground mb-3">Tipe Pesanan</p>
-              <div className="grid grid-cols-3 gap-3 mb-6">
-                <button
+              {(dineInAvailable || deliveryAvailable) && <p className="text-sm text-muted-foreground mb-3">Tipe Pesanan</p>}
+              <div className={`grid gap-3 mb-6 ${[dineInAvailable, true, deliveryAvailable].filter(Boolean).length === 3 ? 'grid-cols-3' : 'grid-cols-2'} ${!dineInAvailable && !deliveryAvailable ? 'hidden' : ''}`}>
+                {dineInAvailable && <button
                   className={`p-4 rounded-xl border-2 transition-all ${orderType === 'dine_in'
                     ? 'border-primary bg-primary/5'
                     : 'border-border hover:border-primary/50'
@@ -3042,7 +3289,7 @@ export default function POSPage() {
                 >
                   <Coffee className="w-6 h-6 mx-auto mb-2 text-primary" />
                   <span className="text-sm font-medium">Dine In</span>
-                </button>
+                </button>}
                 <button
                   className={`p-4 rounded-xl border-2 transition-all ${orderType === 'takeaway'
                     ? 'border-primary bg-primary/5'
@@ -3051,9 +3298,9 @@ export default function POSPage() {
                   onClick={() => { setOrderType('takeaway'); setDeliveryInfo(null); }}
                 >
                   <ShoppingBag className="w-6 h-6 mx-auto mb-2 text-primary" />
-                  <span className="text-sm font-medium">Takeaway</span>
+                  <span className="text-sm font-medium">{dineInAvailable ? 'Takeaway' : 'Langsung'}</span>
                 </button>
-                <button
+                {deliveryAvailable && <button
                   className={`p-4 rounded-xl border-2 transition-all ${orderType === 'delivery'
                     ? 'border-blue-500 bg-blue-500/10'
                     : 'border-border hover:border-blue-400/50'
@@ -3062,7 +3309,7 @@ export default function POSPage() {
                 >
                   <Truck className="w-6 h-6 mx-auto mb-2 text-blue-500" />
                   <span className="text-sm font-medium">Delivery</span>
-                </button>
+                </button>}
               </div>
 
               {/* Table System Toggle - Only show for Dine In */}
@@ -3286,12 +3533,12 @@ export default function POSPage() {
               >
                 Struk Pelanggan
               </button>
-              <button
+              {pos.kitchenReceipt && <button
                 className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors ${receiptMode === 'kitchen' ? 'bg-background shadow-sm text-foreground' : 'text-muted-foreground hover:bg-background/50'}`}
                 onClick={() => setReceiptMode('kitchen')}
               >
                 Nota Dapur
-              </button>
+              </button>}
             </div>
 
             {/* Pilih bagian dapur yang dicetak — mis. hanya Nasi Goreng atau hanya Bakso.
@@ -3505,13 +3752,16 @@ export default function POSPage() {
                         </div>
                         <div className="flex justify-between">
                           <span>Kasir: {user?.name?.split(' ')[0]}</span>
-                          <span className="capitalize">
+                          {(pos.orderTypeOnReceipt && (isFnb || (currentOrder as any).order_type === 'delivery')) && <span className="capitalize">
                             {(currentOrder as any).order_type === 'dine_in' ? 'Dine In' : 
                              (currentOrder as any).order_type === 'delivery' ? '🚗 Delivery' : 'Takeaway'}
-                          </span>
+                          </span>}
                         </div>
                         {currentOrder.customer_name && (
-                          <div className="mt-0.5 line-clamp-1">Plg: {currentOrder.customer_name}</div>
+                          <div className="mt-0.5 line-clamp-1">{pos.customerNoun === 'pasien' ? 'Pasien' : 'Plg'}: {currentOrder.customer_name}</div>
+                        )}
+                        {(currentOrder as any).customer_notes && (
+                          <div className="mt-0.5">{(currentOrder as any).customer_notes}</div>
                         )}
                         {(currentOrder as any).table_id && (() => {
                           const tbl = availableTables.find((t: any) => t.id === (currentOrder as any).table_id);
@@ -3531,7 +3781,7 @@ export default function POSPage() {
                             <div key={idx} className="text-[10px] leading-tight">
                               <div className="font-bold flex items-center gap-1">
                                 {item.menu_item.name}
-                                {item.is_takeaway && <span className="text-[9px] uppercase font-normal border border-black px-0.5 rounded-sm">Bungkus</span>}
+                                {pos.perItemTakeaway && item.is_takeaway && <span className="text-[9px] uppercase font-normal border border-black px-0.5 rounded-sm">Bungkus</span>}
                               </div>
                               {item.note && <div className="italic text-[9px] mb-0.5">- {formatItemNote(item.note, item.menu_item.name)}</div>}
                               {(() => {
@@ -4073,3 +4323,53 @@ export default function POSPage() {
   );
 }
 
+/**
+ * Pilih nomor Antrian Layanan hari ini yang belum ditagih — nama pasien/pelanggan
+ * terisi otomatis dan tagihan terhubung ke nomor antriannya.
+ */
+function QueueTicketPicker({ selectedId, selectedCode, customerNoun, onSelect }: {
+  selectedId: number | null;
+  selectedCode: string | null;
+  customerNoun: string;
+  onSelect: (ticket: { id: number; code: string; customer_name?: string | null } | null) => void;
+}) {
+  const [tickets, setTickets] = useState<Array<{ id: number; code: string; customer_name?: string | null; status: string; service?: { name: string } }>>([]);
+  const load = async () => {
+    try {
+      const { data } = await api.get('/service-queue/tickets', { params: { billable: 1 } });
+      setTickets((data.tickets ?? []).slice().reverse());
+    } catch {
+      setTickets([]);
+    }
+  };
+  useEffect(() => { load(); }, []);
+
+  const statusLabel: Record<string, string> = { waiting: 'menunggu', called: 'dipanggil', serving: 'dilayani', done: 'selesai', skipped: 'dilewati' };
+
+  return (
+    <Select
+      value={selectedId ? String(selectedId) : 'none'}
+      onOpenChange={(open) => { if (open) load(); }}
+      onValueChange={(v) => {
+        if (v === 'none') return onSelect(null);
+        const t = tickets.find((x) => String(x.id) === v);
+        if (t) onSelect(t);
+      }}
+    >
+      <SelectTrigger className="bg-background text-sm" aria-label="Ambil dari nomor antrian">
+        <SelectValue placeholder="Ambil dari nomor antrian">
+          {selectedCode ? `Antrian ${selectedCode}` : `Ambil ${customerNoun} dari antrian (opsional)`}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="none">Tanpa nomor antrian</SelectItem>
+        {tickets.length === 0 && <div className="px-2 py-1.5 text-xs text-muted-foreground">Tidak ada antrian yang belum ditagih hari ini</div>}
+        {tickets.map((t) => (
+          <SelectItem key={t.id} value={String(t.id)}>
+            {t.code} — {t.customer_name || 'Tanpa nama'} · {t.service?.name} ({statusLabel[t.status] ?? t.status})
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}

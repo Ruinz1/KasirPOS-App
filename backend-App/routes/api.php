@@ -7,11 +7,19 @@ use App\Http\Controllers\Api\InventoryController;
 use App\Http\Controllers\Api\InventoryReportController;
 use App\Http\Controllers\Api\InventoryOverheadController;
 use App\Http\Controllers\Api\MenuController;
+use App\Http\Controllers\Api\MenuCategoryController;
 use App\Http\Controllers\Api\KitchenCategoryController;
+use App\Http\Controllers\Api\PositionQueueSettingController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\EmployeeController;
 use App\Http\Controllers\Api\CapitalController;
 use App\Http\Controllers\Api\RoleController;
+use App\Http\Controllers\Api\StaffRoleController;
+use App\Http\Controllers\Api\OutletController;
+use App\Http\Controllers\Api\ProductStockController;
+use App\Http\Controllers\Api\ServiceQueueController;
+use App\Models\QueueService;
+use App\Models\QueueTicket;
 use App\Http\Controllers\Api\StoreController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\TableController;
@@ -33,8 +41,39 @@ Route::middleware(['auth:sanctum'])->group(function () {
     // Auth routes
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/user', function (Request $request) {
-        return $request->user();
+        // Dipakai frontend untuk menyegarkan izin & outlet aktif tanpa login ulang.
+        return $request->user()->load('storeRole:id,name');
     });
+
+    // Jenis usaha (F&B, Retail, Apotek, Klinik, Jasa, Lainnya) + modul bawaannya
+    Route::get('/business-types', [StoreController::class, 'businessTypes']);
+
+    // Multi outlet milik owner: daftar, buka outlet baru, pindah outlet / Semua Outlet
+    Route::get('/outlets', [OutletController::class, 'index']);
+    Route::post('/outlets', [OutletController::class, 'store']);
+    Route::post('/outlets/switch', [OutletController::class, 'switch']);
+
+    // Role & akses karyawan buatan owner (berlaku di semua outlet owner)
+    Route::get('/staff-roles', [StaffRoleController::class, 'index']);
+    Route::post('/staff-roles', [StaffRoleController::class, 'store']);
+    Route::put('/staff-roles/{id}', [StaffRoleController::class, 'update']);
+    Route::delete('/staff-roles/{id}', [StaffRoleController::class, 'destroy']);
+
+    // Antrian layanan (klinik, apotek, jasa): nomor tiket, panggil, layar TV
+    Route::get('/service-queue/services', [ServiceQueueController::class, 'services']);
+    Route::post('/service-queue/services', [ServiceQueueController::class, 'storeService']);
+    Route::put('/service-queue/services/{service}', [ServiceQueueController::class, 'updateService']);
+    Route::delete('/service-queue/services/{service}', [ServiceQueueController::class, 'destroyService']);
+    Route::post('/service-queue/services/{service}/call-next', [ServiceQueueController::class, 'callNext']);
+    Route::get('/service-queue/tickets', [ServiceQueueController::class, 'tickets']);
+    Route::post('/service-queue/tickets', [ServiceQueueController::class, 'take']);
+    Route::post('/service-queue/tickets/{ticket}/{action}', [ServiceQueueController::class, 'action'])
+        ->where('action', 'recall|serve|done|skip|requeue|cancel|transfer');
+    Route::get('/service-queue/display', [ServiceQueueController::class, 'display']);
+
+    // Pencatatan stok produk (retail / apotek): stok masuk/keluar/opname & kartu stok
+    Route::post('/products/{menuItem}/stock', [ProductStockController::class, 'adjust']);
+    Route::get('/products/{menuItem}/stock-movements', [ProductStockController::class, 'movements']);
 
     // Inventory routes (all authenticated users can view, only admin/owner can modify)
     Route::get('/inventory', [InventoryController::class, 'index']);
@@ -65,6 +104,23 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::put('/kitchen-categories/{id}', [KitchenCategoryController::class, 'update']);
     Route::delete('/kitchen-categories/{id}', [KitchenCategoryController::class, 'destroy']);
 
+    // Visibilitas antrian per jabatan karyawan (Koki hanya lihat kategorinya,
+    // Pramusaji dibatasi ke pesanan sendiri, dst)
+    Route::get('/position-queue-settings/my-scope', [PositionQueueSettingController::class, 'myScope']);
+    Route::get('/position-queue-settings', [PositionQueueSettingController::class, 'index']);
+    Route::post('/position-queue-settings', [PositionQueueSettingController::class, 'upsert']);
+    Route::delete('/position-queue-settings/{id}', [PositionQueueSettingController::class, 'destroy']);
+
+    // Urutan & gambar kategori menu dan foto menu (tampilan kasir)
+    Route::get('/menu-categories', [MenuCategoryController::class, 'index']);
+    Route::post('/menu-categories/reorder', [MenuCategoryController::class, 'reorder']);
+    Route::put('/menu-categories/{id}', [MenuCategoryController::class, 'update']);
+    Route::post('/menu-categories/{id}/image', [MenuCategoryController::class, 'uploadImage']);
+    Route::delete('/menu-categories/{id}/image', [MenuCategoryController::class, 'deleteImage']);
+    Route::post('/menu/reorder', [MenuCategoryController::class, 'reorderItems']);
+    Route::post('/menu/{menuItem}/image', [MenuCategoryController::class, 'uploadItemImage']);
+    Route::delete('/menu/{menuItem}/image', [MenuCategoryController::class, 'deleteItemImage']);
+
     Route::get('/menu', [MenuController::class, 'index']);
     Route::get('/menu/{menuItem}', [MenuController::class, 'show']);
     Route::post('/menu', [MenuController::class, 'store']);
@@ -75,6 +131,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::get('/orders', [OrderController::class, 'index']);
     Route::post('/orders', [OrderController::class, 'store']);
     Route::get('/orders/{order}', [OrderController::class, 'show']);
+    Route::get('/orders/{order}/edits', [OrderController::class, 'edits']);
     Route::get('/orders/{order}/wa-points-status', [OrderController::class, 'waPointsStatus']);
     Route::put('/orders/{order}', [OrderController::class, 'update']);
     Route::put('/orders/{order}/items', [OrderController::class, 'updateItems']);
@@ -213,5 +270,9 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::put('/stores-management/{id}', [App\Http\Controllers\Api\StoreManagementController::class, 'update']);
         Route::delete('/stores-management/{id}', [App\Http\Controllers\Api\StoreManagementController::class, 'destroy']);
         Route::get('/stores-management/available/owners', [App\Http\Controllers\Api\StoreManagementController::class, 'availableOwners']);
+
+        // Dashboard super admin: progres semua toko lintas jenis usaha
+        Route::get('/admin/dashboard', [App\Http\Controllers\Api\AdminDashboardController::class, 'overview']);
+        Route::get('/admin/dashboard/stores/{id}', [App\Http\Controllers\Api\AdminDashboardController::class, 'store']);
     });
 });

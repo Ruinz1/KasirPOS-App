@@ -18,6 +18,7 @@ import {
     Undo2
 } from "lucide-react";
 import { MainLayout } from "@/components/layout/MainLayout";
+import { EditedBadge, OrderEditHistoryDialog } from "@/components/OrderEditHistoryDialog";
 import {
     Select,
     SelectContent,
@@ -87,6 +88,7 @@ const OrderHistoryPage = () => {
     );
     const [statusFilter, setStatusFilter] = useState<string>("all");
     const [expandedOrders, setExpandedOrders] = useState<Set<number>>(new Set());
+    const [historyOrderId, setHistoryOrderId] = useState<number | null>(null);
     const { toast } = useToast();
 
     const fetchOrders = async () => {
@@ -339,6 +341,7 @@ const OrderHistoryPage = () => {
                                                             >
                                                                 {order.status === "cancelled" ? "Dibatalkan" : "Selesai"}
                                                             </Badge>
+                                                            <EditedBadge count={(order as any).edit_count} onClick={() => setHistoryOrderId(order.id)} />
                                                             {order.order_type && (
                                                                 <Badge variant="outline" className="text-[10px]">
                                                                     {order.order_type === 'takeaway' ? 'Bungkus' : 'Makan Sini'}
@@ -442,6 +445,7 @@ const OrderHistoryPage = () => {
                     </CardContent>
                 </Card>
             </div>
+            <OrderEditHistoryDialog orderId={historyOrderId} onOpenChange={(open) => !open && setHistoryOrderId(null)} />
         </MainLayout>
     );
 };

@@ -4,7 +4,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Plus, Trash2, Check, X, Pencil, ChefHat, ChevronUp, ChevronDown } from 'lucide-react';
+import { Plus, Trash2, Check, X, Pencil, ChefHat, ChevronUp, ChevronDown, Users } from 'lucide-react';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { PositionQueueSettingsPanel } from './PositionQueueSettingsPanel';
 import { toast } from 'sonner';
 import {
     KitchenCategory,
@@ -159,6 +161,17 @@ export function KitchenCategoryManager({ open, onOpenChange, categories, onChang
                     </p>
                 </DialogHeader>
 
+                <Tabs defaultValue="categories" className="w-full">
+                    <TabsList className="grid grid-cols-2 w-full">
+                        <TabsTrigger value="categories" className="flex items-center gap-1.5 text-xs">
+                            <ChefHat className="w-3.5 h-3.5" /> Kategori
+                        </TabsTrigger>
+                        <TabsTrigger value="positions" className="flex items-center gap-1.5 text-xs">
+                            <Users className="w-3.5 h-3.5" /> Jabatan
+                        </TabsTrigger>
+                    </TabsList>
+
+                    <TabsContent value="categories" className="space-y-4 mt-4">
                 {/* Tambah kategori baru */}
                 <div className="rounded-xl border border-border bg-secondary/20 p-3 space-y-3">
                     <Label className="text-xs font-semibold">Tambah Kategori</Label>
@@ -295,6 +308,12 @@ export function KitchenCategoryManager({ open, onOpenChange, categories, onChang
                         })
                     )}
                 </div>
+                    </TabsContent>
+
+                    <TabsContent value="positions" className="mt-4">
+                        <PositionQueueSettingsPanel categories={categories} storeId={storeId} />
+                    </TabsContent>
+                </Tabs>
             </DialogContent>
         </Dialog>
     );

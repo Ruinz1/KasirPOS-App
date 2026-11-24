@@ -4,61 +4,18 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\RolePermission;
+use App\Support\PermissionCatalog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class RoleController extends Controller
 {
-    // Define available roles and permissions
-    private $roles = ['owner', 'admin', 'kasir'];
-    
-    private $permissions = [
-        [
-            'key' => 'view_dashboard',
-            'label' => 'Lihat Dashboard',
-            'group' => 'Dashboard'
-        ],
-        [
-            'key' => 'manage_inventory',
-            'label' => 'Kelola Inventori (Stok & Alat)',
-            'group' => 'Inventori'
-        ],
-        [
-            'key' => 'view_inventory',
-            'label' => 'Lihat Inventori',
-            'group' => 'Inventori'
-        ],
-        [
-            'key' => 'manage_menu',
-            'label' => 'Kelola Menu',
-            'group' => 'Menu'
-        ],
-        [
-            'key' => 'manage_orders',
-            'label' => 'Akses POS (Buat Transaksi)',
-            'group' => 'Transaksi'
-        ],
-        [
-            'key' => 'view_reports',
-            'label' => 'Lihat Laporan',
-            'group' => 'Laporan'
-        ],
-        [
-            'key' => 'manage_employees',
-            'label' => 'Kelola Karyawan & Gaji',
-            'group' => 'Karyawan'
-        ],
-        [
-            'key' => 'manage_capital',
-            'label' => 'Kelola Modal & Analisis',
-            'group' => 'Keuangan'
-        ],
-        [
-            'key' => 'delete_transactions',
-            'label' => 'Hapus Data Transaksi',
-            'group' => 'Bahaya'
-        ],
-    ];
+    // Role bawaan sistem. Izin 'karyawan' di sini dipakai sebagai default untuk
+    // karyawan yang belum diberi role usaha oleh owner-nya (lihat StaffRoleController).
+    // Owner selalu punya semua izin sehingga tidak perlu diatur.
+    private $roles = ['admin', 'karyawan'];
+
+    private array $permissions = PermissionCatalog::PERMISSIONS;
 
     /**
      * Get all roles with their current permissions

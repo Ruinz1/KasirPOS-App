@@ -3,6 +3,7 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import api from '@/lib/api';
 import { MainLayout } from '@/components/layout/MainLayout';
+import { AdminDashboard } from '@/components/dashboard/AdminDashboard';
 import { formatCurrency, formatNumber } from '@/utils/calculations';
 import { useThemeColor } from '@/hooks/use-theme-color';
 import { StatCardsSkeleton } from '@/components/skeletons';
@@ -148,7 +149,16 @@ interface DashboardData {
   lowStockItems: LowStockItem[];
 }
 
+/**
+ * Admin sistem melihat dashboard super admin (semua toko, semua jenis usaha);
+ * owner & karyawan melihat dashboard outlet seperti sebelumnya.
+ */
 export default function Dashboard() {
+  const { isAdmin } = useAuth();
+  return isAdmin() ? <AdminDashboard /> : <StoreDashboard />;
+}
+
+function StoreDashboard() {
   const { user, isKaryawan, canEdit, isAdmin } = useAuth();
   const themeColor = useThemeColor();
 

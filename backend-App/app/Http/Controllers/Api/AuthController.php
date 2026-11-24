@@ -12,7 +12,8 @@ class AuthController extends Controller
 {
     public function login(Request $request)
     {
-        \Log::info('Login attempt:', $request->all());
+        // Jangan log $request->all(): berisi password dalam teks biasa.
+        \Illuminate\Support\Facades\Log::info('Login attempt', ['email' => $request->input('email')]);
         $request->validate([
             'email' => 'required|email',
             'password' => 'required',
@@ -28,12 +29,9 @@ class AuthController extends Controller
 
         $token = $user->createToken('auth_token')->plainTextToken;
 
-        // Fetch permissions based on role
-        $permissions = \Illuminate\Support\Facades\DB::table('role_permissions')
-            ->where('role', $user->role)
-            ->pluck('permission');
-
-        $user->permissions = $permissions;
+        // Izin (permissions) ikut ter-serialisasi lewat accessor User::getPermissionsAttribute
+        // — owner: semua, karyawan: dari role usaha buatan owner, admin: bawaan sistem.
+        $user->load('storeRole:id,name');
 
         return response()->json([
             'access_token' => $token,

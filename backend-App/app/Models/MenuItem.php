@@ -13,13 +13,21 @@ class MenuItem extends Model
     
     protected $fillable = [
         'name',
+        'sku',
+        'barcode',
         'category',
+        'sort_order',
+        'unit',
         'kitchen_category_id',
         'price',
+        'cost_price',
         'discount_percentage',
         'uses_ingredients',
         'status',
         'stock',
+        'min_stock',
+        'track_stock',
+        'expired_at',
         'parent_id',
         'portion_value',
         'image',
@@ -32,6 +40,11 @@ class MenuItem extends Model
         'discount_percentage' => 'decimal:2',
         'uses_ingredients' => 'boolean',
         'stock' => 'float',
+        'sort_order' => 'integer',
+        'min_stock' => 'float',
+        'cost_price' => 'float',
+        'track_stock' => 'boolean',
+        'expired_at' => 'date:Y-m-d',
         'portion_value' => 'float',
         'variants' => 'array',
     ];
@@ -45,11 +58,55 @@ class MenuItem extends Model
      */
     protected $with = ['kitchenCategory'];
 
+    /**
+     * Konteks perubahan stok berikutnya untuk kartu stok (diisi controller
+     * sebelum save). Null = perubahan dari transaksi kasir.
+     * @var array{type:string, note?:string|null}|null
+     */
+    public static ?array $stockContext = null;
+
+    /**
+     * Stok dicatat langsung di menu/produk ini (bukan dari resep bahan) dan
+     * produk ini memang punya stok (bukan layanan/jasa).
+     */
+    public function tracksMenuStock(): bool
+    {
+        return !$this->uses_ingredients && $this->track_stock !== false;
+    }
+
     protected static function booted()
     {
+        // Kartu stok: catat setiap perubahan stok produk.
+        static::updated(function (MenuItem $menuItem) {
+            if (!$menuItem->wasChanged('stock') || $menuItem->uses_ingredients) {
+                return;
+            }
+            try {
+                $before = (float) $menuItem->getRawOriginal('stock');
+                $after = (float) $menuItem->stock;
+                $context = static::$stockContext ?? [
+                    'type' => $after < $before ? 'sale' : 'return',
+                    'note' => 'Transaksi kasir',
+                ];
+                ProductStockMovement::create([
+                    'store_id' => $menuItem->store_id,
+                    'menu_item_id' => $menuItem->id,
+                    'user_id' => \Illuminate\Support\Facades\Auth::id(),
+                    'type' => $context['type'],
+                    'quantity' => abs($after - $before),
+                    'stock_before' => $before,
+                    'stock_after' => $after,
+                    'cost_price' => $menuItem->cost_price,
+                    'note' => $context['note'] ?? null,
+                ]);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Gagal mencatat kartu stok: ' . $e->getMessage());
+            }
+        });
+
         static::saving(function ($menuItem) {
             // Automatically update status based on stock
-            if (!$menuItem->uses_ingredients) {
+            if ($menuItem->tracksMenuStock()) {
                 if ($menuItem->stock <= 0) {
                     $menuItem->status = 'kosong';
                 } else if ($menuItem->stock > 0 && $menuItem->status === 'kosong') {
@@ -138,6 +195,11 @@ class MenuItem extends Model
      */
     public function calculateCOGS(): float
     {
+        // Produk retail/apotek: HPP = harga modal per unit.
+        if (!$this->uses_ingredients) {
+            return (float) ($this->cost_price ?? 0);
+        }
+
         $cogs = 0;
 
         foreach ($this->menuIngredients as $ingredient) {
@@ -235,6 +297,11 @@ class MenuItem extends Model
             return (float)($minStock ?? 0);
         }
 
+        // Layanan / jasa tanpa stok
+        if ($this->getAttribute('track_stock') === false) {
+            return null;
+        }
+
         if ($this->parent_id) {
             return $this->parent ? (float)$this->parent->stock : 0;
         }
@@ -249,6 +316,10 @@ class MenuItem extends Model
         if ($this->getAttribute('uses_ingredients')) {
             // Avoid infinite loop if current_stock uses status (it doesn't)
             return $this->getCurrentStockAttribute() > 0 ? 'ready' : 'kosong';
+        }
+
+        if ($this->getAttribute('track_stock') === false) {
+            return $value === 'kosong' ? 'ready' : $value;
         }
 
         $currentStock = $this->getCurrentStockAttribute();

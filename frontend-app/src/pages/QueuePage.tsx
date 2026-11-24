@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth, HOLD_QUEUE_POSITIONS } from "@/hooks/useAuth";
+import { useQueueScope } from "@/hooks/useQueueScope";
 import { ClipboardList, CheckCircle2, Clock, Package, Undo2, Utensils, Coffee, Pencil, RefreshCw, Maximize2, Minimize2, Timer } from "lucide-react";
 import { MainLayout } from "@/components/layout/MainLayout";
 import { StatCardsSkeleton, CardGridSkeleton } from "@/components/skeletons";
@@ -29,6 +30,7 @@ import {
     flattenOrdersToCards,
     sortCardsGrouped,
     shouldHideCard,
+    filterCardsByQueueScope,
     cardStatusEndpoint,
 } from "@/hooks/useQueueBoard";
 
@@ -148,7 +150,8 @@ const QueuePage = () => {
     const [notesValue, setNotesValue] = useState("");
     const [lastUpdate, setLastUpdate] = useState<Date>(new Date());
     const { toast } = useToast();
-    const { canEdit, hasAnyPosition } = useAuth();
+    const { user, canEdit, hasAnyPosition } = useAuth();
+    const { scope: queueScope } = useQueueScope();
     // Hold/lanjutkan pesanan: admin & owner, atau jabatan dapur/manajemen (mis. Kitchen Assistant)
     const canHold = canEdit() || hasAnyPosition(HOLD_QUEUE_POSITIONS);
     const foodCards = cards.filter(c => c.items.some(isFoodItem));
@@ -237,7 +240,7 @@ const QueuePage = () => {
             const isDataChanged = JSON.stringify(data) !== JSON.stringify(prevOrdersRef.current);
 
             if (isDataChanged) {
-                const incomingCards = flattenOrdersToCards(data).filter(c => !shouldHideCard(c));
+                const incomingCards = filterCardsByQueueScope(flattenOrdersToCards(data), queueScope, user?.id).filter(c => !shouldHideCard(c));
                 const prevKeys = new Set(prevCardKeysRef.current);
                 const newOrdersList = incomingCards.filter(c => !prevKeys.has(c.cardKey));
                 const isFirstLoad = prevCardKeysRef.current.length === 0 && incomingCards.length > 0;
@@ -264,7 +267,7 @@ const QueuePage = () => {
                 }
 
                 const nextCards = sortCardsGrouped(
-                    flattenOrdersToCards(data).filter(c => !shouldHideCard(c))
+                    filterCardsByQueueScope(flattenOrdersToCards(data), queueScope, user?.id).filter(c => !shouldHideCard(c))
                 );
 
                 setCards(nextCards);

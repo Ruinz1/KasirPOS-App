@@ -13,7 +13,14 @@ class InventoryController extends Controller
      */
     public function index(Request $request)
     {
-        $query = InventoryItem::query();
+        $query = InventoryItem::with('store:id,name');
+
+        // Filter cakupan stok: shared (bersama semua outlet) / outlet (khusus outlet)
+        if ($request->input('scope') === 'shared') {
+            $query->where('is_shared', true);
+        } elseif ($request->input('scope') === 'outlet') {
+            $query->where('is_shared', false);
+        }
 
         // Filter by type if provided
         if ($request->has('type')) {
@@ -71,7 +78,10 @@ class InventoryController extends Controller
             'status' => 'nullable|string|max:255',        // Baik, Rusak, Maintenance
             'description' => 'nullable|string',           // Keterangan
             'quantity' => 'nullable|integer|min:1',       // Jumlah unit
+            'is_shared' => 'nullable|boolean',            // Stok bersama semua outlet
         ]);
+
+        $validated['is_shared'] = $request->boolean('is_shared');
         
         // Calculate price_per_unit from total_price for stock items
         if ($validated['type'] === 'stock' && isset($validated['total_price']) && isset($validated['current_stock']) && $validated['current_stock'] > 0) {
@@ -85,7 +95,7 @@ class InventoryController extends Controller
 
         $item = InventoryItem::create($validated);
 
-        return response()->json($item, 201);
+        return response()->json($item->load('store:id,name'), 201);
     }
 
     /**
@@ -122,7 +132,12 @@ class InventoryController extends Controller
             'status' => 'nullable|string|max:255',
             'description' => 'nullable|string',
             'quantity' => 'nullable|integer|min:1',
+            'is_shared' => 'nullable|boolean',
         ]);
+
+        if ($request->has('is_shared')) {
+            $validated['is_shared'] = $request->boolean('is_shared');
+        }
 
         // Recalculate price_per_unit if total_price or current_stock changed for stock items
         $type = $validated['type'] ?? $inventoryItem->type;
@@ -137,7 +152,7 @@ class InventoryController extends Controller
 
         $inventoryItem->update($validated);
 
-        return response()->json($inventoryItem);
+        return response()->json($inventoryItem->load('store:id,name'));
     }
 
     /**

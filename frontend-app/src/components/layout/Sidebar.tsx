@@ -1,5 +1,4 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/hooks/useAuth';
 import api from '@/lib/api';
@@ -33,87 +32,107 @@ import {
   ScrollText,
   Menu as MenuIcon,
   ParkingCircle,
-  FileText
+  FileText,
+  Boxes,
+  KeyRound,
+  Ticket
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { storageUrl } from '@/lib/utils';
 import { useState, useEffect } from 'react';
+import { FeatureKey, useBusiness, useStoreInfo } from '@/lib/business';
+import { OutletSwitcher } from './OutletSwitcher';
+import { serviceQueueLabel } from '@/lib/serviceQueue';
 
-const allMenuItems = [
+type MenuEntry = {
+  icon: any;
+  label: string;
+  path: string;
+  permission: string;
+  /** Modul jenis usaha yang wajib aktif agar menu tampil. */
+  features?: FeatureKey[];
+};
+
+const allMenuItems: MenuEntry[] = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/', permission: 'view_dashboard' },
   { icon: ShoppingCart, label: 'Kasir', path: '/pos', permission: 'manage_orders' },
-  { icon: FileText, label: 'Nota Pesanan', path: '/nota-pesanan', permission: 'manage_orders' },
-  { icon: Table, label: 'Meja', path: '/tables', permission: 'manage_orders' },
-  { icon: ParkingCircle, label: 'Parkir', path: '/parking', permission: 'manage_orders' },
-  { icon: ClipboardList, label: 'Antrian', path: '/queue', permission: 'manage_orders' },
-  { icon: ChefHat, label: 'Antrian Makanan', path: '/queue/food', permission: 'manage_orders' },
-  { icon: GlassWater, label: 'Antrian Minuman', path: '/queue/drink', permission: 'manage_orders' },
+  { icon: FileText, label: 'Nota Pesanan', path: '/nota-pesanan', permission: 'manage_orders', features: ['kitchen_queue'] },
+  { icon: Table, label: 'Meja', path: '/tables', permission: 'manage_orders', features: ['tables'] },
+  { icon: ParkingCircle, label: 'Parkir', path: '/parking', permission: 'manage_orders', features: ['parking'] },
+  { icon: Ticket, label: 'Antrian Pasien', path: '/service-queue', permission: 'manage_orders', features: ['service_queue'] },
+  { icon: ClipboardList, label: 'Antrian', path: '/queue', permission: 'manage_orders', features: ['queue'] },
+  { icon: ChefHat, label: 'Antrian Makanan', path: '/queue/food', permission: 'manage_orders', features: ['queue', 'kitchen_queue'] },
+  { icon: GlassWater, label: 'Antrian Minuman', path: '/queue/drink', permission: 'manage_orders', features: ['queue', 'kitchen_queue'] },
   { icon: History, label: 'Riwayat Pesanan', path: '/order-history', permission: 'manage_orders' },
   { icon: Clock, label: 'Shift Kasir', path: '/cashier-shifts', permission: 'manage_orders' },
-  { icon: Star, label: 'Member', path: '/members', permission: 'manage_orders' },
-  { icon: Gift, label: 'Reward Poin', path: '/point-rewards', permission: 'manage_orders' },
+  { icon: Star, label: 'Member', path: '/members', permission: 'manage_orders', features: ['members'] },
+  { icon: Gift, label: 'Reward Poin', path: '/point-rewards', permission: 'manage_orders', features: ['members'] },
+  { icon: Boxes, label: 'Produk & Stok', path: '/products', permission: 'view_menu' },
+  { icon: Coffee, label: 'Menu', path: '/menu', permission: 'view_menu', features: ['recipes'] },
   { icon: Package, label: 'Inventori', path: '/inventory', permission: 'view_inventory' },
-  { icon: ShoppingBag, label: 'Belanja Harian', path: '/daily-shopping', permission: 'view_inventory' },
-  { icon: Coffee, label: 'Menu', path: '/menu', permission: 'view_menu' },
+  { icon: ShoppingBag, label: 'Belanja Harian', path: '/daily-shopping', permission: 'view_inventory', features: ['daily_shopping'] },
   { icon: BarChart3, label: 'Laporan', path: '/reports', permission: 'view_reports' },
   { icon: CalendarClock, label: 'Manajemen Cuti', path: '/leaves', permission: 'access_leaves' },
   { icon: Users, label: 'Karyawan', path: '/employees', permission: 'manage_employees' },
+  { icon: KeyRound, label: 'Role & Akses', path: '/staff-roles', permission: 'owner_access' },
+  { icon: Building2, label: 'Outlet', path: '/outlets', permission: 'owner_access' },
   { icon: UserCog, label: 'User Sistem', path: '/users', permission: 'manage_users_system' },
   { icon: Building2, label: 'Manajemen Toko', path: '/stores-management', permission: 'manage_stores_system' },
   { icon: DollarSign, label: 'Modal', path: '/capital', permission: 'manage_capital' },
   { icon: Store, label: 'Toko', path: '/store', permission: 'owner_access' },
   { icon: ScrollText, label: 'Audit Log', path: '/audit-logs', permission: 'audit_log_special' },
-  { icon: Shield, label: 'Role & Izin', path: '/roles', permission: 'manage_roles_fallback' },
+  { icon: Shield, label: 'Role & Izin Sistem', path: '/roles', permission: 'manage_roles_fallback' },
 ];
-
-function useStoreInfo() {
-  const { user } = useAuth();
-  const { data: storeData } = useQuery({
-    queryKey: ['store'],
-    queryFn: async () => {
-      const res = await api.get('/store');
-      return res.data;
-    },
-    enabled: !!user?.store_id, // Fetch only if user has a store assigned
-    staleTime: 1000 * 60 * 5, // Cache for 5 minutes
-    retry: false
-  });
-  return storeData;
-}
 
 function useVisibleMenuItems() {
   const { user, hasPermission } = useAuth();
-  const storeData = useStoreInfo();
-  const queueEnabled = storeData?.queue_enabled ?? true;
+  const { has, itemLabel, type } = useBusiness();
 
-  return allMenuItems.filter(item => {
-    if (!user) return false;
+  return allMenuItems
+    .filter(item => {
+      if (!user) return false;
 
-    // Special handling for Roles page (Admin only)
-    if (item.path === '/roles') return user.role === 'admin';
-    // Special handling for Users page (Admin only)
-    if (item.path === '/users') return user.role === 'admin';
-    // Special handling for Stores Management (Admin only)
-    if (item.path === '/stores-management') return user.role === 'admin';
-    // Special handling for Store Profile (Owner only)
-    if (item.path === '/store') return user.role === 'owner';
-    // Audit Log visible to admin & owner only
-    if (item.path === '/audit-logs') return user.role === 'admin' || user.role === 'owner';
-    // Special handling for Leaves (All users)
-    if (item.path === '/leaves') return true;
-    // Member & Reward Poin visible to admin, owner, and karyawan with manage_orders
-    if (item.path === '/members' || item.path === '/point-rewards') {
-      return user.role === 'admin' || hasPermission('manage_orders');
-    }
-    // Fitur Antrian bisa dimatikan per toko di halaman Profil Toko
-    if (item.path.startsWith('/queue')) {
-      return queueEnabled && hasPermission(item.permission);
-    }
+      // Modul jenis usaha (mis. Meja hanya untuk F&B)
+      if (item.features && !item.features.every(f => has(f))) return false;
+      // Usaha non-dapur dengan Antrian Nomor: antrian pesanan lama tidak perlu tampil
+      if (item.path === '/queue' && has('service_queue') && !has('kitchen_queue')) return false;
 
-    return hasPermission(item.permission);
-  });
+      // Admin sistem
+      if (item.path === '/roles' || item.path === '/users' || item.path === '/stores-management') {
+        return user.role === 'admin';
+      }
+      // Khusus owner
+      if (item.path === '/store' || item.path === '/outlets' || item.path === '/staff-roles') {
+        return user.role === 'owner';
+      }
+      // Audit Log visible to admin & owner only
+      if (item.path === '/audit-logs') return user.role === 'admin' || user.role === 'owner';
+      // Special handling for Leaves (All users)
+      if (item.path === '/leaves') return true;
+      // Karyawan: kelola, atau sekadar lihat daftar (izin dari role usaha)
+      if (item.path === '/employees') {
+        return hasPermission('manage_employees') || hasPermission('view_employees');
+      }
+      // Produk & Stok: usaha non-F&B, atau F&B yang menyalakan modul Produk & Stok
+      if (item.path === '/products') {
+        if (!(has('product_stock') || !has('recipes'))) return false;
+        return hasPermission('view_menu') || hasPermission('manage_menu');
+      }
+      if (item.path === '/menu') {
+        return hasPermission('view_menu') || hasPermission('manage_menu');
+      }
+      // Member & Reward Poin visible to admin, owner, and karyawan with manage_orders
+      if (item.path === '/members' || item.path === '/point-rewards') {
+        return user.role === 'admin' || hasPermission('manage_orders');
+      }
+
+      return hasPermission(item.permission);
+    })
+    // Label mengikuti jenis usaha: "Produk", "Obat & Produk", "Layanan"
+    .map(item => item.path === '/products' ? { ...item, label: itemLabel === 'Menu' ? 'Produk & Stok' : itemLabel } : item)
+    .map(item => item.path === '/service-queue' ? { ...item, label: serviceQueueLabel(type) } : item);
 }
 
 interface SidebarInnerProps {
@@ -171,13 +190,20 @@ function SidebarInner({ collapsed = false, onNavigate }: SidebarInnerProps) {
         </div>
       </div>
 
+      {/* Outlet aktif (owner) */}
+      {user?.role === 'owner' && (
+        <div className={`border-b border-border ${collapsed ? 'p-2 flex justify-center' : 'px-3 py-2'}`}>
+          <OutletSwitcher collapsed={collapsed} />
+        </div>
+      )}
+
       {/* User Info */}
       {user && (
         <div className={`border-b border-border bg-secondary/30 flex items-center ${collapsed ? 'p-2 justify-center flex-col gap-2' : 'p-4 justify-between'}`}>
           {!collapsed ? (
             <div className="min-w-0 overflow-hidden">
               <p className="font-medium text-sm truncate">{user.name}</p>
-              <p className="text-xs text-muted-foreground capitalize truncate">{user.role}</p>
+              <p className="text-xs text-muted-foreground capitalize truncate">{user.store_role?.name || user.role}</p>
             </div>
           ) : null}
           <div className={`flex items-center gap-1 ${collapsed ? 'flex-col' : ''}`}>

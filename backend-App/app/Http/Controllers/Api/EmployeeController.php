@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\StoreRole;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -11,35 +12,31 @@ class EmployeeController extends Controller
 {
     /**
      * Display a listing of employees
+     *
+     * - manage_employees : daftar lengkap termasuk gaji.
+     * - view_employees / view_reports : daftar saja (tanpa data gaji).
      */
     public function index(Request $request)
     {
-        if (!$request->user()->hasPermission('manage_employees') && !$request->user()->hasPermission('view_reports')) {
+        $actor = $request->user();
+        $canManage = $actor->hasPermission('manage_employees');
+        if (!$canManage && !$actor->hasPermission('view_employees') && !$actor->hasPermission('view_reports')) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $query = User::with('store')->orderBy('created_at', 'desc');
+        $query = User::with(['store:id,name', 'storeRole:id,name'])->orderBy('created_at', 'desc');
 
-        // Owner: Only see karyawan from their own store
-        if ($request->user()->role === 'owner') {
-            $query->where('store_id', $request->user()->store_id)
-                  ->where('role', 'karyawan'); // Only count karyawan role
-        }
-
-        // Admin: Can filter by store_id or see all
-        if ($request->user()->role === 'admin') {
+        if ($actor->isAdmin()) {
+            // Admin: Can filter by store_id or see all
             if ($request->has('store_id') && $request->store_id !== 'all') {
                 $query->where('store_id', $request->store_id);
             }
-            // For admin, also filter by karyawan role by default unless specified
-            if (!$request->has('role')) {
-                $query->where('role', 'karyawan');
-            }
-        }
-
-        // Filter by role if provided (e.g. ?role=karyawan) - only for admin
-        if ($request->has('role') && $request->user()->role === 'admin') {
-            $query->where('role', $request->role);
+            $query->where('role', $request->input('role', 'karyawan'));
+        } else {
+            // Owner: outlet aktif, atau semua outlet di mode Semua Outlet.
+            // Karyawan: outlet tempat ia bekerja.
+            $query->whereIn('store_id', $actor->scopedStoreIds() ?: [0])
+                  ->where('role', 'karyawan');
         }
 
         // Filter by position (e.g. ?position=Kasir)
@@ -49,9 +46,12 @@ class EmployeeController extends Controller
 
         $employees = $query->get();
 
-        // Add calculated salary
-        $employees->each(function ($employee) {
-            $employee->monthly_salary = $employee->calculateMonthlySalary();
+        $employees->each(function ($employee) use ($canManage) {
+            if ($canManage) {
+                $employee->monthly_salary = $employee->calculateMonthlySalary();
+            } else {
+                $employee->makeHidden(['base_salary', 'bonus', 'salary_type', 'permissions']);
+            }
         });
 
         return response()->json($employees);
@@ -62,7 +62,8 @@ class EmployeeController extends Controller
      */
     public function store(Request $request)
     {
-        if (!$request->user()->hasPermission('manage_employees')) {
+        $actor = $request->user();
+        if (!$actor->hasPermission('manage_employees')) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
@@ -70,7 +71,8 @@ class EmployeeController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email',
             'password' => 'required|string|min:8',
-            'role' => 'required|in:admin,owner,karyawan',
+            'role' => 'nullable|in:admin,owner,karyawan',
+            'store_role_id' => 'nullable|integer',
             'positions' => 'nullable|array',
             'positions.*' => 'string|max:255',
             'salary_type' => 'required|in:auto,manual',
@@ -79,17 +81,13 @@ class EmployeeController extends Controller
             'store_id' => 'nullable|exists:stores,id',
         ]);
 
+        $validated = $this->guardEmployeeData($actor, $validated, null);
         $validated['password'] = Hash::make($validated['password']);
         $validated['bonus'] = $validated['bonus'] ?? 0;
-        
-        // If admin didn't provide store_id, use current user's store_id
-        if (!isset($validated['store_id']) && $request->user()->store_id) {
-            $validated['store_id'] = $request->user()->store_id;
-        }
 
         $employee = User::create($validated);
 
-        return response()->json($employee->load('store'), 201);
+        return response()->json($employee->load(['store:id,name', 'storeRole:id,name']), 201);
     }
 
     /**
@@ -102,7 +100,7 @@ class EmployeeController extends Controller
         }
 
         $user->monthly_salary = $user->calculateMonthlySalary();
-        
+
         return response()->json($user);
     }
 
@@ -111,8 +109,12 @@ class EmployeeController extends Controller
      */
     public function update(Request $request, User $user)
     {
-        if (!$request->user()->hasPermission('manage_employees')) {
+        $actor = $request->user();
+        if (!$actor->hasPermission('manage_employees')) {
             return response()->json(['message' => 'Unauthorized'], 403);
+        }
+        if (!$actor->isAdmin() && $user->role !== 'karyawan') {
+            return response()->json(['message' => 'Hanya data karyawan yang dapat diubah di sini.'], 403);
         }
 
         $validated = $request->validate([
@@ -120,6 +122,7 @@ class EmployeeController extends Controller
             'email' => 'sometimes|email|unique:users,email,' . $user->id,
             'password' => 'sometimes|string|min:8',
             'role' => 'sometimes|in:admin,owner,karyawan',
+            'store_role_id' => 'nullable|integer',
             'positions' => 'nullable|array',
             'positions.*' => 'string|max:255',
             'salary_type' => 'sometimes|in:auto,manual',
@@ -128,13 +131,15 @@ class EmployeeController extends Controller
             'store_id' => 'nullable|exists:stores,id',
         ]);
 
+        $validated = $this->guardEmployeeData($actor, $validated, $user);
+
         if (isset($validated['password'])) {
             $validated['password'] = Hash::make($validated['password']);
         }
 
         $user->update($validated);
 
-        return response()->json($user->load('store'));
+        return response()->json($user->load(['store:id,name', 'storeRole:id,name']));
     }
 
     /**
@@ -142,18 +147,73 @@ class EmployeeController extends Controller
      */
     public function destroy(Request $request, User $user)
     {
-        if (!$request->user()->hasPermission('manage_employees')) {
+        $actor = $request->user();
+        if (!$actor->hasPermission('manage_employees')) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
         // Prevent deleting yourself
-        if ($user->id === $request->user()->id) {
+        if ($user->id === $actor->id) {
             return response()->json(['message' => 'Cannot delete yourself'], 400);
+        }
+
+        // Selain admin sistem, hanya akun karyawan yang boleh dihapus (bukan owner/admin).
+        if (!$actor->isAdmin() && $user->role !== 'karyawan') {
+            return response()->json(['message' => 'Akun ini tidak dapat dihapus.'], 403);
         }
 
         $user->delete();
 
         return response()->json(['message' => 'Employee deleted successfully']);
+    }
+
+    /**
+     * Batasi data karyawan sesuai siapa yang mengubah:
+     *  - Admin sistem : bebas.
+     *  - Owner        : role selalu 'karyawan', outlet harus miliknya,
+     *                   role usaha harus role miliknya.
+     *  - Karyawan (manage_employees): role 'karyawan', outlet sendiri,
+     *                   tidak boleh mengubah role usaha (cegah naik hak akses).
+     */
+    private function guardEmployeeData(User $actor, array $data, ?User $target): array
+    {
+        if ($actor->isAdmin()) {
+            $data['role'] = $data['role'] ?? ($target?->role ?? 'karyawan');
+            if (!empty($data['store_role_id'])) {
+                $data['store_role_id'] = StoreRole::whereKey($data['store_role_id'])->value('id');
+            }
+            if (!isset($data['store_id']) && !$target && $actor->store_id) {
+                $data['store_id'] = $actor->store_id;
+            }
+            return $data;
+        }
+
+        $data['role'] = 'karyawan';
+
+        if ($actor->isOwner()) {
+            $allowedStores = $actor->accessibleStoreIds();
+            if (isset($data['store_id'])) {
+                abort_unless(in_array((int) $data['store_id'], $allowedStores, true), 422, 'Outlet tidak valid.');
+            } elseif (!$target) {
+                abort_if($actor->isAllStoresMode() || !$actor->store_id, 422, 'Pilih outlet untuk karyawan ini.');
+                $data['store_id'] = $actor->store_id;
+            }
+
+            if (!empty($data['store_role_id'])) {
+                $owned = StoreRole::where('owner_id', $actor->id)->whereKey($data['store_role_id'])->exists();
+                abort_unless($owned, 422, 'Role tidak valid.');
+            }
+            return $data;
+        }
+
+        // Karyawan dengan izin kelola karyawan
+        unset($data['store_role_id']);
+        if (!$target) {
+            $data['store_id'] = $actor->store_id;
+        } else {
+            unset($data['store_id']);
+        }
+        return $data;
     }
 
     /**

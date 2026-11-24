@@ -56,7 +56,13 @@ interface EditQueueOrderDialogProps {
     onOpenChange: (open: boolean) => void;
     order: any;
     onSuccess: () => void;
+    /** Asal edit untuk riwayat bon: 'antrian' (default), 'kasir_bayar', dst. */
+    source?: string;
+    /** Wajibkan alasan edit (mis. saat edit bon di dialog Bayar). */
+    requireReason?: boolean;
 }
+
+const QUICK_REASONS = ['Salah input', 'Pelanggan ganti pesanan', 'Tambah pesanan', 'Batal sebagian', 'Menu habis'];
 
 const getDiscountedPrice = (item: MenuItem) => {
     const price = parseFloat(item.price as any);
@@ -79,7 +85,10 @@ export function EditQueueOrderDialog({
     onOpenChange,
     order,
     onSuccess,
+    source = 'antrian',
+    requireReason = false,
 }: EditQueueOrderDialogProps) {
+    const [editReason, setEditReason] = useState('');
     const { toast } = useToast();
     const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
     const [editItems, setEditItems] = useState<EditItem[]>([]);
@@ -97,6 +106,7 @@ export function EditQueueOrderDialog({
             fetchMenuItems();
             initializeEditItems();
             setCustomerName(order.customer_name || '');
+            setEditReason('');
         }
     }, [open, order]);
 
@@ -227,12 +237,16 @@ export function EditQueueOrderDialog({
             .sort((a, b) => a.name.localeCompare(b.name));
     }, [menuItems, searchQuery, selectedCategory]);
 
-    // Calculate total
+    // Total baru = item + pajak (tarif yang di-snapshot di pesanan) + ongkir,
+    // supaya bisa dibandingkan langsung dengan total pesanan sebelumnya.
     const total = useMemo(() => {
-        return editItems.reduce((sum, item) => {
-            return sum + item.price * item.quantity;
-        }, 0);
-    }, [editItems]);
+        const itemsTotal = editItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+        const taxPct = Number(order?.tax_percentage ?? 0);
+        const taxInclusive = !!order?.tax_inclusive;
+        const tax = taxPct > 0 && !taxInclusive ? Math.round(itemsTotal * taxPct / 100) : 0;
+        const deliveryFee = Number(order?.delivery_fee ?? 0);
+        return itemsTotal + tax + deliveryFee;
+    }, [editItems, order]);
 
     // Original total
     const originalTotal = order?.total || 0;
@@ -261,9 +275,18 @@ export function EditQueueOrderDialog({
         setEditItems((prev) => prev.filter((_, i) => i !== index));
     };
 
-    // Add menu item to order
-    const addMenuItem = (menuItem: MenuItem) => {
+    // Add menu item to order. `variantName` = kuah/varian yang dipilih langsung
+    // dari daftar menu (kosong = varian bawaan).
+    const addMenuItem = (menuItem: MenuItem, variantName?: string) => {
         const discountedPrice = getDiscountedPrice(menuItem);
+        const variants = menuItem.variants || [];
+        const chosenVariant = variantName
+            ? variants.find(v => v.name === variantName)
+            : variants.find(v => v.status === 'ready');
+        const variantVal: string | undefined = chosenVariant?.name;
+        const vPrice = chosenVariant ? Number(chosenVariant.price) || 0 : 0;
+        const isBaksoSpesial = menuItem.name.toLowerCase().includes('bakso') && menuItem.name.toLowerCase().includes('spesial');
+        const defaultBaksoType = isBaksoSpesial ? 'Tenis' : undefined;
 
         // Check stock availability
         const remaining = getRemainingStock(menuItem);
@@ -276,9 +299,14 @@ export function EditQueueOrderDialog({
             return;
         }
 
-        // Check if item already exists
+        // Baris yang sama PERSIS (menu, kuah/varian, tipe, tanpa catatan, tidak dibungkus)
+        // cukup ditambah jumlahnya. Kuah/varian berbeda = baris baru.
         const existingIdx = editItems.findIndex(
             (ei) => ei.menu_item_id === menuItem.id
+                && (ei.variant || '') === (variantVal || '')
+                && (ei.bakso_type || '') === (defaultBaksoType || '')
+                && !(ei.note || '').trim()
+                && !ei.is_takeaway
         );
 
         if (existingIdx >= 0) {
@@ -294,21 +322,6 @@ export function EditQueueOrderDialog({
             // Increment quantity
             updateQuantity(existingIdx, editItems[existingIdx].quantity + 1);
         } else {
-            // Find default variant
-            const variants = menuItem.variants || [];
-            let variantVal: string | undefined;
-            let vPrice = 0;
-            if (variants.length > 0) {
-                const defaultVariant = variants.find(v => v.status === 'ready');
-                if (defaultVariant) {
-                    variantVal = defaultVariant.name;
-                    vPrice = defaultVariant.price;
-                }
-            }
-
-            const isBaksoSpesial = menuItem.name.toLowerCase().includes('bakso') && menuItem.name.toLowerCase().includes('spesial');
-            const defaultBaksoType = isBaksoSpesial ? 'Tenis' : undefined;
-
             // Add new item
             const newItem: EditItem = {
                 menu_item_id: menuItem.id,
@@ -327,7 +340,7 @@ export function EditQueueOrderDialog({
 
         toast({
             title: '✅ Item Ditambahkan',
-            description: `${menuItem.name} ditambahkan ke pesanan`,
+            description: `${menuItem.name}${variantVal ? ` (${variantVal})` : ''} ditambahkan ke pesanan`,
             className: 'bg-green-600 text-white border-none',
         });
     };
@@ -416,6 +429,8 @@ export function EditQueueOrderDialog({
                 }),
                 order_type: order.order_type || 'dine_in',
                 customer_name: customerName,
+                edit_source: source,
+                edit_reason: editReason.trim() || null,
             };
 
             await api.put(`/orders/${order.id}/items`, payload);
@@ -747,6 +762,33 @@ export function EditQueueOrderDialog({
                         </div>
                     </div>
 
+                    {/* Alasan edit — tercatat di riwayat bon & laporan */}
+                    <div className="space-y-1.5">
+                        <label htmlFor="edit-reason" className="text-xs font-medium text-muted-foreground">
+                            Alasan edit {requireReason ? '*' : '(opsional)'}
+                        </label>
+                        <div className="flex flex-wrap gap-1.5">
+                            {QUICK_REASONS.map((r) => (
+                                <button
+                                    key={r}
+                                    type="button"
+                                    onClick={() => setEditReason(r)}
+                                    className={`px-2 py-0.5 rounded-full text-[11px] border transition-colors ${editReason === r ? 'bg-primary text-primary-foreground border-primary' : 'border-border hover:bg-secondary'}`}
+                                >
+                                    {r}
+                                </button>
+                            ))}
+                        </div>
+                        <Input
+                            id="edit-reason"
+                            value={editReason}
+                            onChange={(e) => setEditReason(e.target.value)}
+                            placeholder="Tulis alasan perubahan bon"
+                            className="h-9 text-sm"
+                            maxLength={255}
+                        />
+                    </div>
+
                     {/* Action Buttons */}
                     <div className="flex gap-2">
                         <Button
@@ -760,7 +802,7 @@ export function EditQueueOrderDialog({
                         <Button
                             className="flex-1 gap-1.5 bg-primary hover:bg-primary/90"
                             onClick={handleSave}
-                            disabled={loading || editItems.length === 0}
+                            disabled={loading || editItems.length === 0 || (requireReason && !editReason.trim())}
                         >
                             <Save className="h-4 w-4" />
                             {loading ? 'Menyimpan...' : 'Simpan Perubahan'}
@@ -864,9 +906,13 @@ export function EditQueueOrderDialog({
                                             const isOutOfStock = remainingStock !== null && remainingStock <= 0;
                                             const isLowStock = remainingStock !== null && remainingStock > 0 && remainingStock <= 5;
 
+                                            const readyVariants = (menuItem.variants || []).filter(v => v.status === 'ready');
+                                            const showVariantChips = replacingIndex === null && !isOutOfStock && readyVariants.length > 1;
+                                            const variantLabel = menuItem.name.toLowerCase().includes('bakso') ? 'Kuah' : 'Varian';
+
                                             return (
+                                                <div key={menuItem.id} className="rounded-lg">
                                                 <button
-                                                    key={menuItem.id}
                                                     className={`flex items-center gap-3 p-2.5 rounded-lg border border-transparent transition-all text-left w-full group ${
                                                         isOutOfStock
                                                             ? 'opacity-50 cursor-not-allowed bg-muted/30'
@@ -942,6 +988,22 @@ export function EditQueueOrderDialog({
                                                         <Plus className="h-4 w-4 text-muted-foreground group-hover:text-primary transition-colors" />
                                                     )}
                                                 </button>
+                                                {showVariantChips && (
+                                                    <div className="flex flex-wrap items-center gap-1.5 pl-11 pr-2 pb-2 -mt-1">
+                                                        <span className="text-[10px] text-muted-foreground">Tambah dengan {variantLabel.toLowerCase()}:</span>
+                                                        {readyVariants.map((v) => (
+                                                            <button
+                                                                key={v.name}
+                                                                type="button"
+                                                                onClick={() => addMenuItem(menuItem, v.name)}
+                                                                className="px-2 py-0.5 rounded-full border border-primary/30 text-[11px] font-medium text-primary hover:bg-primary hover:text-primary-foreground transition-colors"
+                                                            >
+                                                                {v.name}{Number(v.price) > 0 ? ` +${formatCurrency(Number(v.price))}` : ''}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                                </div>
                                             );
                                         })}
                                     </div>

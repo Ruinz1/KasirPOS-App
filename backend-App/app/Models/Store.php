@@ -9,8 +9,89 @@ class Store extends Model
 {
     use HasFactory;
 
+    /**
+     * Jenis usaha yang didukung. Kunci disimpan di stores.business_type.
+     *
+     * Setiap jenis usaha punya set modul bawaan (features). F&B memakai fitur
+     * khusus rumah makan (meja, antrian dapur, resep bahan); jenis lain memakai
+     * pencatatan produk & stok (retail, apotek/klinik) atau antrian layanan (apotek/klinik, jasa).
+     * Owner bisa menyalakan / mematikan modul per outlet (feature_overrides).
+     *
+     * Antrian umum diatur lewat kolom stores.queue_enabled (sudah ada),
+     * nilai awalnya mengikuti 'queue_default' jenis usaha.
+     */
+    public const BUSINESS_TYPES = [
+        'fnb' => [
+            'label' => 'Makanan & Minuman (F&B)',
+            'description' => 'Restoran, warung bakso, kafe, kedai kopi',
+            'item_label' => 'Menu',
+            'queue_default' => true,
+            'features' => [
+                'dine_in' => true, 'tables' => true, 'kitchen_queue' => true, 'recipes' => true,
+                'daily_shopping' => true, 'parking' => true, 'delivery' => true, 'members' => true,
+                'service_queue' => false, 'product_stock' => false, 'expiry' => false,
+            ],
+        ],
+        'retail' => [
+            'label' => 'Retail / Toko',
+            'description' => 'Minimarket, toko kelontong, fashion, elektronik',
+            'item_label' => 'Produk',
+            'queue_default' => false,
+            'features' => [
+                'dine_in' => false, 'tables' => false, 'kitchen_queue' => false, 'recipes' => false,
+                'daily_shopping' => false, 'parking' => false, 'delivery' => true, 'members' => true,
+                'service_queue' => false, 'product_stock' => true, 'expiry' => false,
+            ],
+        ],
+        // Apotek & klinik satu jenis usaha: obat (stok, kedaluwarsa, resep) dan
+        // layanan pasien (antrian nomor, tindakan tanpa stok) sama-sama tersedia.
+        'apotek' => [
+            'label' => 'Apotek / Klinik',
+            'description' => 'Apotek, toko obat, klinik, praktik dokter',
+            'item_label' => 'Obat & Layanan',
+            'queue_default' => false,
+            'features' => [
+                'dine_in' => false, 'tables' => false, 'kitchen_queue' => false, 'recipes' => false,
+                'daily_shopping' => false, 'parking' => false, 'delivery' => true, 'members' => true,
+                'service_queue' => true, 'product_stock' => true, 'expiry' => true,
+            ],
+        ],
+        'jasa' => [
+            'label' => 'Jasa',
+            'description' => 'Salon, barbershop, laundry, bengkel',
+            'item_label' => 'Layanan',
+            'queue_default' => true,
+            'features' => [
+                'dine_in' => false, 'tables' => false, 'kitchen_queue' => false, 'recipes' => false,
+                'daily_shopping' => false, 'parking' => false, 'delivery' => false, 'members' => true,
+                'service_queue' => true, 'product_stock' => false, 'expiry' => false,
+            ],
+        ],
+        'lainnya' => [
+            'label' => 'Lainnya',
+            'description' => 'Usaha lain — atur modulnya sendiri',
+            'item_label' => 'Produk',
+            'queue_default' => false,
+            'features' => [
+                'dine_in' => false, 'tables' => false, 'kitchen_queue' => false, 'recipes' => false,
+                'daily_shopping' => false, 'parking' => false, 'delivery' => true, 'members' => true,
+                'service_queue' => false, 'product_stock' => true, 'expiry' => false,
+            ],
+        ],
+    ];
+
+    /** Modul yang boleh di-override owner per outlet. */
+    public const FEATURE_KEYS = [
+        'dine_in', 'tables', 'kitchen_queue', 'recipes', 'daily_shopping',
+        'parking', 'delivery', 'members', 'product_stock', 'expiry', 'service_queue',
+    ];
+
+    protected $appends = ['features', 'business_type_label', 'item_label'];
+
     protected $fillable = [
         'name',
+        'business_type',
+        'feature_overrides',
         'location',
         'owner_id',
         'image',
@@ -44,7 +125,77 @@ class Store extends Model
         'tax_enabled' => 'boolean',
         'tax_percentage' => 'float',
         'tax_inclusive' => 'boolean',
+        'feature_overrides' => 'array',
     ];
+
+    /** Jenis lama 'klinik' kini digabung ke 'apotek' (Apotek / Klinik). */
+    public static function normalizeType(?string $type): string
+    {
+        $type = $type ?: 'fnb';
+        return $type === 'klinik' ? 'apotek' : $type;
+    }
+
+    public static function businessTypeKeys(): array
+    {
+        return array_keys(self::BUSINESS_TYPES);
+    }
+
+    /** Konfigurasi jenis usaha toko ini (fallback F&B untuk data lama). */
+    public function businessConfig(): array
+    {
+        return self::BUSINESS_TYPES[self::normalizeType($this->business_type)] ?? self::BUSINESS_TYPES['fnb'];
+    }
+
+    /**
+     * Modul aktif = bawaan jenis usaha + override owner.
+     * 'queue' mengikuti kolom queue_enabled.
+     *
+     * @return array<string, bool>
+     */
+    public function getFeaturesAttribute(): array
+    {
+        $features = $this->businessConfig()['features'];
+        foreach ((array) ($this->feature_overrides ?? []) as $key => $value) {
+            if (in_array($key, self::FEATURE_KEYS, true)) {
+                $features[$key] = (bool) $value;
+            }
+        }
+        $features['queue'] = (bool) ($this->queue_enabled ?? true);
+        return $features;
+    }
+
+    public function hasFeature(string $feature): bool
+    {
+        return (bool) ($this->features[$feature] ?? false);
+    }
+
+    public function getBusinessTypeLabelAttribute(): string
+    {
+        return $this->businessConfig()['label'];
+    }
+
+    public function getItemLabelAttribute(): string
+    {
+        return $this->businessConfig()['item_label'];
+    }
+
+    /**
+     * Daftar jenis usaha untuk ditampilkan di frontend (pemilih jenis usaha).
+     */
+    public static function businessTypeOptions(): array
+    {
+        $options = [];
+        foreach (self::BUSINESS_TYPES as $key => $config) {
+            $options[] = [
+                'key' => $key,
+                'label' => $config['label'],
+                'description' => $config['description'],
+                'item_label' => $config['item_label'],
+                'features' => $config['features'] + ['queue' => $config['queue_default']],
+            ];
+        }
+        return $options;
+    }
 
     /**
      * Tarif pajak efektif toko (persen). 0 bila pajak dimatikan.
@@ -141,6 +292,19 @@ class Store extends Model
     public function owner()
     {
         return $this->belongsTo(User::class, 'owner_id');
+    }
+
+    public function isFnb(): bool
+    {
+        return ($this->business_type ?: 'fnb') === 'fnb';
+    }
+
+    /**
+     * Outlet lain milik owner yang sama (termasuk outlet ini).
+     */
+    public function siblingOutlets()
+    {
+        return $this->hasMany(Store::class, 'owner_id', 'owner_id');
     }
 
     /**

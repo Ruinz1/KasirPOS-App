@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth, HOLD_QUEUE_POSITIONS } from "@/hooks/useAuth";
+import { useQueueScope } from "@/hooks/useQueueScope";
 import { CheckCircle2, Undo2, Coffee, Pencil, RefreshCw, GlassWater, Clock, Maximize2, Minimize2, Timer } from "lucide-react";
 import { MainLayout } from "@/components/layout/MainLayout";
 import { StatCardsSkeleton, CardGridSkeleton } from "@/components/skeletons";
@@ -29,6 +30,7 @@ import {
     flattenOrdersToCards,
     sortCardsGrouped,
     shouldHideCard,
+    filterCardsByQueueScope,
     cardStatusEndpoint,
     isFoodItem,
     isDrinkItem,
@@ -394,7 +396,8 @@ const DrinkQueuePage = () => {
     const [holdReason, setHoldReason] = useState("");
     const [isFullscreen, setIsFullscreen] = useState(false);
     const { toast } = useToast();
-    const { canEdit, hasAnyPosition } = useAuth();
+    const { user, canEdit, hasAnyPosition } = useAuth();
+    const { scope: queueScope } = useQueueScope();
     const canHold = canEdit() || hasAnyPosition(HOLD_QUEUE_POSITIONS);
     const prevOrdersRef = useRef<QueueOrder[]>([]);
     const prevCardKeysRef = useRef<string[]>([]);
@@ -457,7 +460,7 @@ const DrinkQueuePage = () => {
             const isChanged = JSON.stringify(data) !== JSON.stringify(prevOrdersRef.current);
             if (isChanged) {
                 const drinkCards = sortCardsGrouped(
-                    flattenOrdersToCards(data).filter(
+                    filterCardsByQueueScope(flattenOrdersToCards(data), queueScope, user?.id).filter(
                         c => !shouldHideCard(c) && c.items.some(isDrinkItem)
                     )
                 );

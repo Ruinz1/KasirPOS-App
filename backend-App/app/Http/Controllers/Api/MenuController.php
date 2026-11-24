@@ -18,8 +18,13 @@ class MenuController extends Controller
     {
         $query = MenuItem::with(['menuIngredients.inventoryItem', 'parent', 'kitchenCategory']);
 
-        if ($request->has('search')) {
-            $query->where('name', 'like', '%' . $request->search . '%');
+        if ($request->filled('search')) {
+            $search = $request->search;
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', '%' . $search . '%')
+                  ->orWhere('sku', $search)
+                  ->orWhere('barcode', $search);
+            });
         }
 
         if ($request->has('category')) {
@@ -35,7 +40,8 @@ class MenuController extends Controller
             $query->where('store_id', $request->store_id);
         }
 
-        $items = $query->orderBy('created_at', 'desc')->get();
+        // Urutan sesuai pengaturan owner (Atur Urutan di halaman Menu), lalu nama.
+        $items = $query->orderBy('sort_order')->orderBy('name')->get();
 
         // Add calculated fields
         $items->each(function ($item) {
@@ -64,7 +70,14 @@ class MenuController extends Controller
             'discount_percentage' => 'nullable|numeric|min:0|max:100',
             'uses_ingredients' => 'nullable|boolean',
             'status' => 'nullable|in:ready,kosong,pending',
-            'stock' => 'nullable|integer|min:0',
+            'stock' => 'nullable|numeric|min:0',
+            'sku' => 'nullable|string|max:64',
+            'barcode' => 'nullable|string|max:64',
+            'unit' => 'nullable|string|max:30',
+            'cost_price' => 'nullable|numeric|min:0',
+            'min_stock' => 'nullable|numeric|min:0',
+            'track_stock' => 'nullable|boolean',
+            'expired_at' => 'nullable|date',
             'image' => 'nullable|string',
             'variants' => 'nullable|array',
             'variants.*.name' => 'required|string|max:255',
@@ -95,9 +108,15 @@ class MenuController extends Controller
 
         DB::beginTransaction();
         try {
+            // Menu baru ditaruh paling bawah di kategorinya.
+            $nextSort = (int) MenuItem::where('category', $validated['category'])
+                ->when($validated['store_id'] ?? null, fn ($q, $sid) => $q->where('store_id', $sid))
+                ->max('sort_order') + 1;
+
             $menuItem = MenuItem::create([
                 'name' => $validated['name'],
                 'category' => $validated['category'],
+                'sort_order' => $nextSort,
                 'kitchen_category_id' => $validated['kitchen_category_id'] ?? null,
                 'price' => $validated['price'],
                 'discount_percentage' => $validated['discount_percentage'] ?? 0,
@@ -109,7 +128,29 @@ class MenuController extends Controller
                 'variants' => $validated['variants'] ?? null,
                 'parent_id' => $validated['parent_id'] ?? null,
                 'portion_value' => $validated['portion_value'] ?? 1.0,
+                'sku' => $validated['sku'] ?? null,
+                'barcode' => $validated['barcode'] ?? null,
+                'unit' => $validated['unit'] ?? null,
+                'cost_price' => $validated['cost_price'] ?? null,
+                'min_stock' => $validated['min_stock'] ?? null,
+                'track_stock' => $validated['track_stock'] ?? true,
+                'expired_at' => $validated['expired_at'] ?? null,
             ]);
+
+            // Stok awal produk masuk kartu stok.
+            if (!$menuItem->uses_ingredients && $menuItem->track_stock !== false && (float) $menuItem->stock > 0) {
+                \App\Models\ProductStockMovement::create([
+                    'store_id' => $menuItem->store_id,
+                    'menu_item_id' => $menuItem->id,
+                    'user_id' => $request->user()->id,
+                    'type' => 'in',
+                    'quantity' => (float) $menuItem->stock,
+                    'stock_before' => 0,
+                    'stock_after' => (float) $menuItem->stock,
+                    'cost_price' => $menuItem->cost_price,
+                    'note' => 'Stok awal',
+                ]);
+            }
 
             // Only create ingredients if uses_ingredients is true
             if (($validated['uses_ingredients'] ?? true) && isset($validated['ingredients'])) {
@@ -171,7 +212,14 @@ class MenuController extends Controller
             'discount_percentage' => 'nullable|numeric|min:0|max:100',
             'uses_ingredients' => 'nullable|boolean',
             'status' => 'nullable|in:ready,kosong,pending',
-            'stock' => 'nullable|integer|min:0',
+            'stock' => 'nullable|numeric|min:0',
+            'sku' => 'nullable|string|max:64',
+            'barcode' => 'nullable|string|max:64',
+            'unit' => 'nullable|string|max:30',
+            'cost_price' => 'nullable|numeric|min:0',
+            'min_stock' => 'nullable|numeric|min:0',
+            'track_stock' => 'nullable|boolean',
+            'expired_at' => 'nullable|date',
             'image' => 'nullable|string',
             'variants' => 'nullable|array',
             'variants.*.name' => 'required|string|max:255',
@@ -191,9 +239,22 @@ class MenuController extends Controller
         $oldPrice = (float) $menuItem->price;
         $oldName = $menuItem->name;
 
+        // Stok yang diubah lewat form edit tercatat sebagai "Ubah Manual" di kartu stok.
+        MenuItem::$stockContext = ['type' => 'edit', 'note' => 'Diubah dari form ' . ($menuItem->uses_ingredients ? 'menu' : 'produk')];
+
+        $productFields = [];
+        foreach (['sku', 'barcode', 'unit', 'cost_price', 'min_stock', 'expired_at'] as $field) {
+            if (array_key_exists($field, $validated)) {
+                $productFields[$field] = $validated[$field];
+            }
+        }
+        if (array_key_exists('track_stock', $validated) && $validated['track_stock'] !== null) {
+            $productFields['track_stock'] = (bool) $validated['track_stock'];
+        }
+
         DB::beginTransaction();
         try {
-            $menuItem->update([
+            $menuItem->update($productFields + [
                 'name' => $validated['name'] ?? $menuItem->name,
                 'category' => $validated['category'] ?? $menuItem->category,
                 'kitchen_category_id' => array_key_exists('kitchen_category_id', $validated)
@@ -267,6 +328,8 @@ class MenuController extends Controller
         } catch (\Exception $e) {
             DB::rollBack();
             return response()->json(['message' => 'Failed to update menu item', 'error' => $e->getMessage()], 500);
+        } finally {
+            MenuItem::$stockContext = null;
         }
     }
 

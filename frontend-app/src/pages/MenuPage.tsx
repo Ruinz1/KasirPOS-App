@@ -17,7 +17,9 @@ import {
   ChevronDown,
   CheckCircle2,
   ChefHat,
-  Settings2
+  Settings2,
+  ListOrdered,
+  ImagePlus
 } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -27,6 +29,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Checkbox } from '@/components/ui/checkbox';
 import { toast } from 'sonner';
 import { KitchenCategoryManager } from '@/components/menu/KitchenCategoryManager';
+import { MenuOrderManager, MenuThumb } from '@/components/menu/MenuOrderManager';
+import { sortByMenuOrder, useMenuCategories } from '@/lib/menuCategories';
+import { storageUrl } from '@/lib/utils';
 import { KitchenCategory, kitchenColorClasses } from '@/lib/kitchenCategory';
 
 interface InventoryItem {
@@ -61,6 +66,7 @@ interface MenuItem {
   status?: 'ready' | 'kosong' | 'pending';
   stock?: number;
   image?: string;
+  sort_order?: number;
   cogs?: number;
   profit?: number;
   margin?: number;
@@ -100,6 +106,11 @@ export default function MenuPage() {
   // Kategori dapur (Bakso, Nasi Goreng, dst) — pengelompokan nota dapur & antrian
   const [kitchenCategories, setKitchenCategories] = useState<KitchenCategory[]>([]);
   const [showKitchenManager, setShowKitchenManager] = useState(false);
+  // Urutan & gambar menu di kasir
+  const [showOrderManager, setShowOrderManager] = useState(false);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [removeImage, setRemoveImage] = useState(false);
   const [kitchenFilter, setKitchenFilter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
@@ -204,7 +215,9 @@ export default function MenuPage() {
     }
   };
 
-  const filteredItems = menuItems.filter((item) => {
+  const menuStoreId = isAdmin() && selectedStoreId && selectedStoreId !== 'all' ? selectedStoreId : null;
+  const { data: menuCategories = [] } = useMenuCategories(menuStoreId, !isAdmin() || !!menuStoreId);
+  const filteredItems = sortByMenuOrder(menuItems, menuCategories).filter((item) => {
     const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesCategory = !selectedCategoryFilter || item.category === selectedCategoryFilter;
     // Filter kategori dapur: 'none' = menu yang belum dikelompokkan
@@ -314,12 +327,28 @@ export default function MenuPage() {
         payload.store_id = formData.store_id;
       }
 
+      let savedId: number | undefined;
       if (editingItem) {
         await api.put(`/menu/${editingItem.id}`, payload);
+        savedId = editingItem.id;
         toast.success('Menu berhasil diupdate');
       } else {
-        await api.post('/menu', payload);
+        const res = await api.post('/menu', payload);
+        savedId = res.data?.id;
         toast.success('Menu berhasil ditambahkan');
+      }
+
+      // Foto menu diunggah terpisah (multipart) setelah data menu tersimpan
+      if (savedId && imageFile) {
+        const form = new FormData();
+        form.append('image', imageFile);
+        try {
+          await api.post(`/menu/${savedId}/image`, form, { headers: { 'Content-Type': 'multipart/form-data' } });
+        } catch (err: any) {
+          toast.error(err.response?.data?.message || 'Menu tersimpan, tapi foto gagal diunggah');
+        }
+      } else if (savedId && removeImage && editingItem?.image) {
+        await api.delete(`/menu/${savedId}/image`).catch(() => toast.error('Gagal menghapus foto'));
       }
 
       resetForm();
@@ -359,6 +388,9 @@ export default function MenuPage() {
     setIngredients(formattedIngredients);
     // Map variants, ensuring stock_deduction field is set (default 1 for legacy data)
     setMenuVariants((item.variants || []).map(v => ({ ...v, stock_deduction: v.stock_deduction ?? 1 })));
+    setImageFile(null);
+    setRemoveImage(false);
+    setImagePreview(item.image ? storageUrl(item.image) : null);
     setEditingItem(item);
     setIsAddDialogOpen(true);
   };
@@ -395,6 +427,9 @@ export default function MenuPage() {
     setNewCustom({ label: '', role: 'optional' });
     setMenuVariants([]);
     setNewVariant({ name: '', price: '', status: 'ready', stock_deduction: '1', linked_ingredient_key: '' });
+    setImageFile(null);
+    setImagePreview(null);
+    setRemoveImage(false);
     setEditingItem(null);
     setIsAddDialogOpen(false);
   };
@@ -449,6 +484,13 @@ export default function MenuPage() {
               </div>
             )}
 
+            {hasPermission('manage_menu') && (!isAdmin() || menuStoreId) && (
+              <Button variant="outline" onClick={() => setShowOrderManager(true)}>
+                <ListOrdered className="w-4 h-4 mr-2" />
+                Urutan & Gambar
+              </Button>
+            )}
+
             {hasPermission('manage_menu') && (
               <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
                 <DialogTrigger asChild>
@@ -473,6 +515,40 @@ export default function MenuPage() {
                     </DialogTitle>
                   </DialogHeader>
                   <div className="space-y-4 mt-4 max-h-[70vh] overflow-y-auto">
+                    {/* Foto menu — tampil di kartu Kasir */}
+                    <div className="flex items-center gap-4">
+                      <label className="relative w-20 h-20 rounded-xl border-2 border-dashed border-border hover:border-primary cursor-pointer overflow-hidden flex items-center justify-center bg-secondary/40 shrink-0">
+                        {imagePreview ? (
+                          <img src={imagePreview} alt="Foto menu" className="w-full h-full object-cover" />
+                        ) : (
+                          <ImagePlus className="w-6 h-6 text-muted-foreground" />
+                        )}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="sr-only"
+                          aria-label="Foto menu"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            if (file.size > 2 * 1024 * 1024) { toast.error('Ukuran foto maksimal 2MB'); return; }
+                            setImageFile(file);
+                            setRemoveImage(false);
+                            setImagePreview(URL.createObjectURL(file));
+                          }}
+                        />
+                      </label>
+                      <div className="text-sm">
+                        <p className="font-medium">Foto menu</p>
+                        <p className="text-xs text-muted-foreground">Tampil di kasir agar menu mudah dikenali. JPG/PNG, maks 2MB.</p>
+                        {imagePreview && (
+                          <button type="button" className="text-xs text-destructive mt-1" onClick={() => { setImageFile(null); setImagePreview(null); setRemoveImage(true); }}>
+                            Hapus foto
+                          </button>
+                        )}
+                      </div>
+                    </div>
                     {isAdmin() && !editingItem && (
                       <div>
                         <Label>Pilih Toko</Label>
@@ -1162,9 +1238,13 @@ export default function MenuPage() {
           {filteredItems.map((item) => (
             <div key={item.id} className="card-elevated p-5 animate-fade-in">
               <div className="flex items-start justify-between mb-4">
-                <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
-                  {getCategoryIcon(item.category)}
-                </div>
+                {item.image ? (
+                  <MenuThumb src={item.image} alt={item.name} className="w-16 h-16" />
+                ) : (
+                  <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center">
+                    {getCategoryIcon(item.category)}
+                  </div>
+                )}
                 {hasPermission('manage_menu') && (
                   <div className="flex gap-1">
                     <button
@@ -1289,6 +1369,14 @@ export default function MenuPage() {
             )}
           </div>
         )}
+
+        <MenuOrderManager
+          open={showOrderManager}
+          onOpenChange={setShowOrderManager}
+          items={menuItems}
+          storeId={menuStoreId}
+          onChanged={() => fetchData(true)}
+        />
 
         {/* Kelola kategori dapur */}
         <KitchenCategoryManager

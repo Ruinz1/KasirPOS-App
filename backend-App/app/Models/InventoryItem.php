@@ -2,8 +2,10 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\Auth;
 
 use App\Traits\BelongsToStore;
 
@@ -21,10 +23,66 @@ class InventoryItem extends Model
         'total_price',
         'category',
         'store_id',
+        'owner_id',      // Pemilik usaha (pengelompok semua outlet)
+        'is_shared',     // true = stok bersama untuk semua outlet owner
         'status',        // For equipment: Baik, Rusak, Maintenance, etc.
         'description',   // Additional notes/description
         'quantity',      // Jumlah unit untuk equipment
     ];
+
+    /**
+     * Stok inventori punya 2 cakupan:
+     *  - is_shared = false : stok khusus outlet (store_id) tempat item dibuat.
+     *  - is_shared = true  : stok bersama ("gudang besar") milik owner. Satu
+     *                        jumlah stok dipakai & dikurangi oleh semua outlet.
+     *
+     * Scope 'store' dari trait diganti agar outlet juga melihat stok bersama.
+     */
+    protected static function booted(): void
+    {
+        static::addGlobalScope('store', function (Builder $builder) {
+            if (!Auth::check()) {
+                return;
+            }
+            $user = Auth::user();
+            if (!$user->store_id && !$user->isAllStoresMode()) {
+                return; // admin sistem tanpa toko: lihat semua
+            }
+
+            $storeIds = $user->scopedStoreIds() ?: [0];
+            $ownerId = $user->businessOwnerId();
+            $table = $builder->getModel()->getTable();
+
+            $builder->where(function (Builder $q) use ($table, $storeIds, $ownerId) {
+                $q->whereIn("{$table}.store_id", $storeIds);
+                if ($ownerId) {
+                    $q->orWhere(function (Builder $s) use ($table, $ownerId) {
+                        $s->where("{$table}.is_shared", true)
+                          ->where("{$table}.owner_id", $ownerId);
+                    });
+                }
+            });
+        });
+
+        static::creating(function (InventoryItem $item) {
+            if (!Auth::check()) {
+                return;
+            }
+            $user = Auth::user();
+            if (!$item->owner_id) {
+                $item->owner_id = $user->businessOwnerId();
+            }
+            // Item yang ditambah dari mode Semua Outlet otomatis jadi stok bersama.
+            if ($user->isAllStoresMode()) {
+                $item->is_shared = true;
+            }
+        });
+    }
+
+    public static function allowsCreateInAllStoresMode(): bool
+    {
+        return true;
+    }
 
     /**
      * Get the store that owns the inventory item.
@@ -40,6 +98,7 @@ class InventoryItem extends Model
         'min_stock' => 'decimal:2',
         'total_price' => 'decimal:2',
         'quantity' => 'integer',
+        'is_shared' => 'boolean',
     ];
 
     /**

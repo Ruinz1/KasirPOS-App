@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { ThemeProvider } from "@/components/theme-provider";
 import { PageSkeleton } from "@/components/skeletons";
+import { FeatureRoute } from "@/components/business/FeatureRoute";
 
 // Code splitting: setiap halaman jadi chunk terpisah, diunduh saat dibutuhkan
 const Dashboard = lazy(() => import("./pages/Dashboard"));
@@ -32,6 +33,12 @@ const CashierShiftPage = lazy(() => import("./pages/CashierShiftPage"));
 const MembersPage = lazy(() => import("./pages/MembersPage"));
 const PointRewardsPage = lazy(() => import("./pages/PointRewardsPage"));
 const AuditLogPage = lazy(() => import("./pages/AuditLogPage"));
+const OutletsPage = lazy(() => import("./pages/OutletsPage"));
+const StaffRolesPage = lazy(() => import("./pages/StaffRolesPage"));
+const ProductsPage = lazy(() => import("./pages/ProductsPage"));
+const ServiceQueuePage = lazy(() => import("./pages/ServiceQueuePage"));
+const ServiceQueueDisplayPage = lazy(() => import("./pages/ServiceQueueDisplayPage"));
+const ServiceQueueKioskPage = lazy(() => import("./pages/ServiceQueueKioskPage"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const FoodOrderReceiptPage = lazy(() => import("./pages/FoodOrderReceiptPage"));
 const LoginPage = lazy(() => import("./pages/LoginPage"));
@@ -91,27 +98,33 @@ const App = () => (
               <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
               <Route path="/inventory" element={<ProtectedRoute><InventoryPage /></ProtectedRoute>} />
               <Route path="/menu" element={<ProtectedRoute><MenuPage /></ProtectedRoute>} />
+              <Route path="/products" element={<ProtectedRoute><ProductsPage /></ProtectedRoute>} />
               <Route path="/pos" element={<ProtectedRoute><POSPage /></ProtectedRoute>} />
-              <Route path="/tables" element={<ProtectedRoute><TablesPage /></ProtectedRoute>} />
-              <Route path="/parking" element={<ProtectedRoute><ParkingPage /></ProtectedRoute>} />
+              <Route path="/tables" element={<ProtectedRoute><FeatureRoute features={["tables"]}><TablesPage /></FeatureRoute></ProtectedRoute>} />
+              <Route path="/parking" element={<ProtectedRoute><FeatureRoute features={["parking"]}><ParkingPage /></FeatureRoute></ProtectedRoute>} />
               <Route path="/queue" element={<ProtectedRoute><QueuePage /></ProtectedRoute>} />
-              <Route path="/queue/food" element={<ProtectedRoute><FoodQueuePage /></ProtectedRoute>} />
-              <Route path="/queue/drink" element={<ProtectedRoute><DrinkQueuePage /></ProtectedRoute>} />
+              <Route path="/queue/food" element={<ProtectedRoute><FeatureRoute features={["kitchen_queue"]}><FoodQueuePage /></FeatureRoute></ProtectedRoute>} />
+              <Route path="/queue/drink" element={<ProtectedRoute><FeatureRoute features={["kitchen_queue"]}><DrinkQueuePage /></FeatureRoute></ProtectedRoute>} />
+              <Route path="/service-queue" element={<ProtectedRoute><FeatureRoute features={["service_queue"]}><ServiceQueuePage /></FeatureRoute></ProtectedRoute>} />
+              <Route path="/service-queue/display" element={<ProtectedRoute><FeatureRoute features={["service_queue"]}><ServiceQueueDisplayPage /></FeatureRoute></ProtectedRoute>} />
+              <Route path="/service-queue/kiosk" element={<ProtectedRoute><FeatureRoute features={["service_queue"]}><ServiceQueueKioskPage /></FeatureRoute></ProtectedRoute>} />
               <Route path="/order-history" element={<ProtectedRoute><OrderHistoryPage /></ProtectedRoute>} />
-              <Route path="/daily-shopping" element={<ProtectedRoute><DailyShoppingPage /></ProtectedRoute>} />
+              <Route path="/daily-shopping" element={<ProtectedRoute><FeatureRoute features={["daily_shopping"]}><DailyShoppingPage /></FeatureRoute></ProtectedRoute>} />
               <Route path="/cashier-shifts" element={<ProtectedRoute><CashierShiftPage /></ProtectedRoute>} />
               <Route path="/reports" element={<ProtectedRoute><ReportsPage /></ProtectedRoute>} />
               <Route path="/leaves" element={<ProtectedRoute><LeavePage /></ProtectedRoute>} />
               <Route path="/employees" element={<ProtectedRoute><EmployeesPage /></ProtectedRoute>} />
               <Route path="/capital" element={<ProtectedRoute><CapitalPage /></ProtectedRoute>} />
               <Route path="/store" element={<ProtectedRoute><StorePage /></ProtectedRoute>} />
+              <Route path="/outlets" element={<ProtectedRoute><OutletsPage /></ProtectedRoute>} />
+              <Route path="/staff-roles" element={<ProtectedRoute><StaffRolesPage /></ProtectedRoute>} />
               <Route path="/roles" element={<ProtectedRoute><RolesPage /></ProtectedRoute>} />
               <Route path="/users" element={<ProtectedRoute><UsersPage /></ProtectedRoute>} />
               <Route path="/stores-management" element={<ProtectedRoute><StoresManagementPage /></ProtectedRoute>} />
               <Route path="/members" element={<ProtectedRoute><MembersPage /></ProtectedRoute>} />
               <Route path="/point-rewards" element={<ProtectedRoute><PointRewardsPage /></ProtectedRoute>} />
               <Route path="/audit-logs" element={<ProtectedRoute><AuditLogPage /></ProtectedRoute>} />
-              <Route path="/nota-pesanan" element={<ProtectedRoute><FoodOrderReceiptPage /></ProtectedRoute>} />
+              <Route path="/nota-pesanan" element={<ProtectedRoute><FeatureRoute features={["kitchen_queue"]}><FoodOrderReceiptPage /></FeatureRoute></ProtectedRoute>} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>

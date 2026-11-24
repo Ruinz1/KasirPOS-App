@@ -37,6 +37,8 @@ class Order extends Model
         'initial_cash',
         'daily_number',
         'status',
+        'edit_count',
+        'last_edited_at',
         'queue_status',
         'drink_queue_status',
         'notes',
@@ -102,6 +104,12 @@ class Order extends Model
     /**
      * Get the table assigned to this order
      */
+    /** Riwayat edit bon (terbaru dulu). */
+    public function edits(): HasMany
+    {
+        return $this->hasMany(OrderEdit::class)->latest()->orderByDesc('id');
+    }
+
     public function table(): BelongsTo
     {
         return $this->belongsTo(Table::class);

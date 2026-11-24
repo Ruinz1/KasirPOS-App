@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import api from '@/lib/api';
 
 interface User {
     id: number;
@@ -11,6 +12,39 @@ interface User {
     base_salary?: number;
     bonus?: number;
     store_id?: number | null;
+    view_all_stores?: boolean;
+    store_role_id?: number | null;
+    store_role?: { id: number; name: string } | null;
+}
+
+const USER_UPDATED_EVENT = 'auth:user-updated';
+
+/** Simpan user ke localStorage & beri tahu semua komponen yang memakai useAuth. */
+export function saveUser(user: User) {
+    localStorage.setItem('user', JSON.stringify(user));
+    window.dispatchEvent(new CustomEvent(USER_UPDATED_EVENT, { detail: user }));
+}
+
+let syncStarted = false;
+
+/**
+ * Ambil ulang data user dari server sekali per muat halaman, supaya perubahan
+ * role/izin dari owner & outlet aktif langsung berlaku tanpa login ulang.
+ */
+export async function syncUserFromServer(): Promise<void> {
+    if (syncStarted || !localStorage.getItem('token')) return;
+    syncStarted = true;
+    try {
+        const { data } = await api.get('/user');
+        if (data && data.id) {
+            const current = localStorage.getItem('user');
+            const next = JSON.stringify(data);
+            if (current !== next) saveUser(data);
+        }
+    } catch {
+        // Offline / token kadaluarsa: tetap pakai data tersimpan.
+        syncStarted = false;
+    }
 }
 
 // Jabatan yang boleh menahan/melanjutkan (hold) pesanan di antrian makanan & minuman
@@ -35,6 +69,11 @@ export function useAuth() {
         } finally {
             setLoading(false);
         }
+
+        const onUpdated = (e: Event) => setUser((e as CustomEvent<User>).detail);
+        window.addEventListener(USER_UPDATED_EVENT, onUpdated);
+        syncUserFromServer();
+        return () => window.removeEventListener(USER_UPDATED_EVENT, onUpdated);
     }, []);
 
     const isOwner = useCallback(() => user?.role === 'owner', [user]);

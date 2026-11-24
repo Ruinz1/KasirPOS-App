@@ -6,6 +6,8 @@
 
 export const DRINK_CATEGORIES = ["minuman", "drink", "beverage", "drinks"];
 
+import type { QueueScope } from './useQueueScope';
+
 export interface QueueItem {
     id: number;
     menu_item_id: number;
@@ -210,6 +212,49 @@ export function sortCardsGrouped<T extends QueueOrderBase>(cards: QueueCard<T>[]
 }
 
 /** Endpoint status yang sesuai untuk kartu ini (order-level vs batch-level) */
+/**
+ * Terapkan cakupan antrian (useQueueScope) ke daftar kartu papan antrian.
+ *
+ * Dua langkah independen, cocok dengan dua mode yang didukung backend:
+ *  1. restrict_to_own_orders=true -> buang kartu yang pesanannya BUKAN dibuat
+ *     oleh user ini sendiri (order.user.id !== currentUserId).
+ *  2. kitchen_category_ids tidak kosong -> di kartu yang tersisa, item disaring
+ *     ke item yang kategori dapurnya termasuk dalam daftar. Kartu yang jadi
+ *     kosong setelah disaring (semua itemnya bukan kategori miliknya) ikut dibuang.
+ *
+ * scope 'all' mengembalikan cards apa adanya tanpa modifikasi.
+ */
+export function filterCardsByQueueScope<T extends QueueOrderBase>(
+    cards: QueueCard<T>[],
+    scope: QueueScope,
+    currentUserId: number | null | undefined,
+): QueueCard<T>[] {
+    if (scope.scope === 'all') {
+        return cards;
+    }
+
+    let result = cards;
+
+    if (scope.restrict_to_own_orders && currentUserId != null) {
+        result = result.filter(card => card.order.user?.id === currentUserId);
+    }
+
+    if (scope.kitchen_category_ids.length > 0) {
+        const allowed = new Set(scope.kitchen_category_ids);
+        result = result
+            .map(card => {
+                const items = card.items.filter(
+                    item => item.menu_item?.kitchen_category
+                        && allowed.has(item.menu_item.kitchen_category.id),
+                );
+                return items.length > 0 ? { ...card, items } : null;
+            })
+            .filter((card): card is QueueCard<T> => card !== null);
+    }
+
+    return result;
+}
+
 export const cardStatusEndpoint = (card: QueueCard<any>, type: "food" | "drink") => {
     const suffix = type === "food" ? "status" : "drink-status";
     return card.kind === "batch"

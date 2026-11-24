@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth, HOLD_QUEUE_POSITIONS } from "@/hooks/useAuth";
+import { useQueueScope } from "@/hooks/useQueueScope";
 import {
     ClipboardList, CheckCircle2, Clock, Package, Undo2,
     Utensils, Pencil, RefreshCw, ChefHat, Maximize2, Minimize2, Timer
@@ -32,6 +33,7 @@ import {
     flattenOrdersToCards,
     sortCardsGrouped,
     shouldHideCard,
+    filterCardsByQueueScope,
     cardStatusEndpoint,
     isFoodItem,
     isDrinkItem,
@@ -414,7 +416,10 @@ const FoodQueuePage = () => {
     const [holdReason, setHoldReason] = useState("");
     const [isFullscreen, setIsFullscreen] = useState(false);
     const { toast } = useToast();
-    const { canEdit, hasAnyPosition } = useAuth();
+    const { user, canEdit, hasAnyPosition } = useAuth();
+    // Visibilitas antrian per jabatan: Koki hanya lihat kategorinya, Pramusaji
+    // dibatasi ke pesanan sendiri, dst — diatur Owner di halaman Kelola Kategori Dapur.
+    const { scope: queueScope } = useQueueScope();
     const canHold = canEdit() || hasAnyPosition(HOLD_QUEUE_POSITIONS);
     const prevOrdersRef = useRef<QueueOrder[]>([]);
     const prevCardKeysRef = useRef<string[]>([]);
@@ -499,7 +504,7 @@ const FoodQueuePage = () => {
             const isChanged = JSON.stringify(data) !== JSON.stringify(prevOrdersRef.current);
             if (isChanged) {
                 const foodCards = sortCardsGrouped(
-                    flattenOrdersToCards(data).filter(
+                    filterCardsByQueueScope(flattenOrdersToCards(data), queueScope, user?.id).filter(
                         c => !shouldHideCard(c) && c.items.some(isFoodItem)
                     )
                 );

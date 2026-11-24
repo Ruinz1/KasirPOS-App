@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { EditedBadge, OrderEditHistoryDialog } from '@/components/OrderEditHistoryDialog';
 
 // Grafik dimuat terpisah agar halaman tetap tampil walau library grafik
 // (recharts, ~370 kB) belum selesai diunduh di device/jaringan lemah.
@@ -55,6 +56,9 @@ export default function ReportsPage() {
   const { user, isKaryawan, isAdmin, canEdit, hasPermission, loading: authLoading } = useAuth();
   const [stats, setStats] = useState<any>(null);
   const [orders, setOrders] = useState<any[]>([]);
+  // Penanda bon yang sudah diedit
+  const [editedOnly, setEditedOnly] = useState(false);
+  const [historyOrderId, setHistoryOrderId] = useState<number | null>(null);
   const [employees, setEmployees] = useState<any[]>([]);
   const [stores, setStores] = useState<Store[]>([]);
   const [loading, setLoading] = useState(true);
@@ -2420,7 +2424,23 @@ export default function ReportsPage() {
 
         {/* Orders Table */}
         <div className="card-elevated p-6">
-          <h3 className="font-display font-semibold text-lg mb-4">Riwayat Transaksi</h3>
+          {(() => {
+            const editedCount = orders.filter((o) => (o.edit_count ?? 0) > 0).length;
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <h3 className="font-display font-semibold text-lg">Riwayat Transaksi</h3>
+                <button
+                  type="button"
+                  onClick={() => setEditedOnly((v) => !v)}
+                  aria-pressed={editedOnly}
+                  className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium border transition-colors ${editedOnly ? 'bg-warning text-warning-foreground border-warning' : 'bg-background border-border hover:bg-secondary'}`}
+                >
+                  Hanya bon yang diedit
+                  <span className={`px-1.5 rounded-full text-xs tabular-nums ${editedOnly ? 'bg-background/30' : 'bg-warning/15 text-warning'}`}>{editedCount}</span>
+                </button>
+              </div>
+            );
+          })()}
 
           {orders.length === 0 ? (
             <div className="text-center py-12 text-muted-foreground">
@@ -2447,9 +2467,14 @@ export default function ReportsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {orders.map((order) => (
+                  {orders.filter((o) => !editedOnly || (o.edit_count ?? 0) > 0).map((order) => (
                     <tr key={order.id} className="border-b border-border hover:bg-secondary/50">
-                      <td className="py-3 px-4 text-sm font-mono">#{order.daily_number || order.id}</td>
+                      <td className="py-3 px-4 text-sm font-mono">
+                        <div className="flex flex-col items-start gap-1">
+                          <span>#{order.daily_number || order.id}</span>
+                          <EditedBadge count={order.edit_count} onClick={() => setHistoryOrderId(order.id)} />
+                        </div>
+                      </td>
                       <td className="py-3 px-4 text-sm">
                         {new Date(order.created_at).toLocaleDateString('id-ID', {
                           day: '2-digit',
@@ -3624,6 +3649,7 @@ export default function ReportsPage() {
         </div>}
 
       </div>
+      <OrderEditHistoryDialog orderId={historyOrderId} onOpenChange={(open) => !open && setHistoryOrderId(null)} />
     </MainLayout >
   );
 }

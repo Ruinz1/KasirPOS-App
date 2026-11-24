@@ -20,21 +20,15 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
+import { Link } from 'react-router-dom';
+import { POSITIONS_BY_TYPE, useBusiness } from '@/lib/business';
+import { useStaffRoles } from '@/pages/StaffRolesPage';
+import { useOutlets } from '@/components/layout/OutletSwitcher';
 
-const roles = ['karyawan']; // Only allow creating employees, not admin or owner
-// Jabatan yang tersedia — disesuaikan untuk rumah makan.
+// Jabatan mengikuti jenis usaha (lihat POSITIONS_BY_TYPE).
 // 'Kitchen Assistant' juga menentukan akses tombol Tahan Pesanan (lihat HOLD_QUEUE_POSITIONS di useAuth).
-const availablePositions = [
-  'Manager',
-  'Supervisor',
-  'Admin',
-  'Kasir',
-  'Koki',
-  'Kitchen Assistant',
-  'Waiter/Waitress',
-  'Steward',
-  'Cleaning Service',
-];
+// Hak akses (apa yang boleh dibuka) diatur lewat Role usaha di halaman Role & Akses.
+const NO_ROLE = 'none';
 
 interface Store {
   id: number;
@@ -43,7 +37,17 @@ interface Store {
 }
 
 export default function EmployeesPage() {
-  const { user, isAdmin, loading: authLoading, hasPermission } = useAuth();
+  const { user, isAdmin, isOwner, loading: authLoading, hasPermission } = useAuth();
+  const { type: businessType } = useBusiness();
+  const availablePositions = POSITIONS_BY_TYPE[businessType] ?? POSITIONS_BY_TYPE.fnb;
+  const canManage = hasPermission('manage_employees');
+  const canView = canManage || hasPermission('view_employees');
+  const { data: rolesData } = useStaffRoles(isOwner());
+  const staffRoles = rolesData?.roles ?? [];
+  const { data: outletsData } = useOutlets(isOwner());
+  const ownerOutlets = outletsData?.outlets ?? [];
+  const showOutletColumn = isAdmin() || ownerOutlets.length > 1;
+  const columnCount = 4 + (showOutletColumn ? 1 : 0) + (canManage ? 2 : 0);
   const [employees, setEmployees] = useState<any[]>([]);
   const [stores, setStores] = useState<Store[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -61,10 +65,11 @@ export default function EmployeesPage() {
     base_salary: '0',
     bonus: '0',
     store_id: user?.store_id || null,
+    store_role_id: NO_ROLE as string,
   });
 
   useEffect(() => {
-    if (hasPermission('manage_employees')) {
+    if (canView) {
       fetchEmployees();
       if (isAdmin()) {
         fetchStores();
@@ -113,11 +118,16 @@ export default function EmployeesPage() {
         bonus: parseFloat(formData.bonus) || 0,
       };
 
-      // Admin can select store, Owner uses their own store_id
-      if (isAdmin()) {
+      // Admin & owner (multi outlet) memilih outlet; lainnya outlet sendiri
+      if (isAdmin() || (isOwner() && formData.store_id)) {
         payload.store_id = formData.store_id;
-      } else {
+      } else if (!editingEmployee) {
         payload.store_id = user?.store_id;
+      }
+
+      // Role usaha hanya bisa diatur owner
+      if (isOwner()) {
+        payload.store_role_id = formData.store_role_id === NO_ROLE ? null : parseInt(formData.store_role_id);
       }
 
       if (!editingEmployee) {
@@ -155,6 +165,7 @@ export default function EmployeesPage() {
       base_salary: employee.base_salary?.toString() || '',
       bonus: employee.bonus?.toString() || '0',
       store_id: employee.store_id,
+      store_role_id: employee.store_role_id ? String(employee.store_role_id) : NO_ROLE,
     });
     setEditingEmployee(employee);
     setIsAddDialogOpen(true);
@@ -184,6 +195,7 @@ export default function EmployeesPage() {
       base_salary: '',
       bonus: '0',
       store_id: user?.store_id || null,
+      store_role_id: staffRoles.find(r => r.name === 'Kasir') ? String(staffRoles.find(r => r.name === 'Kasir')!.id) : NO_ROLE,
     });
     setEditingEmployee(null);
     setIsAddDialogOpen(false);
@@ -205,7 +217,7 @@ export default function EmployeesPage() {
     return formatCurrency(dailyRate * daysInMonth);
   };
 
-  if (!hasPermission('manage_employees')) {
+  if (!canView) {
     return (
       <MainLayout>
         <div className="p-8 text-center text-muted-foreground">
@@ -222,9 +234,12 @@ export default function EmployeesPage() {
         <div className="flex justify-between items-center">
           <div>
             <h1 className="text-3xl font-display font-bold">Manajemen Karyawan</h1>
-            <p className="text-muted-foreground mt-1">Kelola data karyawan dan gaji</p>
+            <p className="text-muted-foreground mt-1">
+              {canManage ? 'Kelola data karyawan, role akses, dan gaji' : 'Daftar karyawan outlet'}
+            </p>
           </div>
 
+          {canManage && (
           <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
             <DialogTrigger asChild>
               <Button onClick={() => resetForm()}>
@@ -272,33 +287,39 @@ export default function EmployeesPage() {
                 )}
 
                 <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label>Role *</Label>
-                    <Select value={formData.role} onValueChange={(val) => setFormData({ ...formData, role: val })}>
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {roles.map(role => (
-                          <SelectItem key={role} value={role}>{role.charAt(0).toUpperCase() + role.slice(1)}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {/* Store Selection - Only for Admin */}
-                  {isAdmin() && (
+                  {isOwner() && (
                     <div className="space-y-2">
-                      <Label>Toko *</Label>
+                      <Label>Role / Hak Akses</Label>
+                      <Select value={formData.store_role_id} onValueChange={(val) => setFormData({ ...formData, store_role_id: val })}>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Pilih role" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {staffRoles.map(role => (
+                            <SelectItem key={role.id} value={String(role.id)}>{role.name}</SelectItem>
+                          ))}
+                          <SelectItem value={NO_ROLE}>Akses bawaan sistem</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground">
+                        Atur izin tiap role di <Link to="/staff-roles" className="text-primary underline">Role & Akses</Link>
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Outlet: admin (semua toko) atau owner dengan beberapa outlet */}
+                  {(isAdmin() || (isOwner() && ownerOutlets.length > 1)) && (
+                    <div className="space-y-2">
+                      <Label>{isAdmin() ? 'Toko *' : 'Outlet *'}</Label>
                       <Select
                         value={formData.store_id?.toString() || ''}
                         onValueChange={(val) => setFormData({ ...formData, store_id: parseInt(val) })}
                       >
                         <SelectTrigger>
-                          <SelectValue placeholder="Pilih toko" />
+                          <SelectValue placeholder="Pilih outlet" />
                         </SelectTrigger>
                         <SelectContent>
-                          {stores.map(store => (
+                          {(isAdmin() ? stores : ownerOutlets).map(store => (
                             <SelectItem key={store.id} value={store.id.toString()}>
                               {store.name}
                             </SelectItem>
@@ -393,6 +414,7 @@ export default function EmployeesPage() {
               </div>
             </DialogContent>
           </Dialog>
+          )}
         </div>
 
         {/* Search */}
@@ -416,21 +438,21 @@ export default function EmployeesPage() {
                   <th className="text-left p-4 font-medium">Email</th>
                   <th className="text-left p-4 font-medium">Role</th>
                   <th className="text-left p-4 font-medium">Jabatan</th>
-                  {isAdmin() && <th className="text-left p-4 font-medium">Toko</th>}
-                  <th className="text-left p-4 font-medium">Gaji</th>
-                  <th className="text-right p-4 font-medium">Aksi</th>
+                  {showOutletColumn && <th className="text-left p-4 font-medium">{isAdmin() ? 'Toko' : 'Outlet'}</th>}
+                  {canManage && <th className="text-left p-4 font-medium">Gaji</th>}
+                  {canManage && <th className="text-right p-4 font-medium">Aksi</th>}
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={isAdmin() ? 7 : 6} className="text-center p-8 text-muted-foreground">
+                    <td colSpan={columnCount} className="text-center p-8 text-muted-foreground">
                       Loading...
                     </td>
                   </tr>
                 ) : filteredEmployees.length === 0 ? (
                   <tr>
-                    <td colSpan={isAdmin() ? 7 : 6} className="text-center p-8 text-muted-foreground">
+                    <td colSpan={columnCount} className="text-center p-8 text-muted-foreground">
                       Tidak ada karyawan ditemukan
                     </td>
                   </tr>
@@ -440,7 +462,7 @@ export default function EmployeesPage() {
                       <td className="p-4 font-medium">{emp.name}</td>
                       <td className="p-4 text-muted-foreground">{emp.email}</td>
                       <td className="p-4">
-                        <Badge variant="outline">{emp.role}</Badge>
+                        <Badge variant={emp.store_role ? 'default' : 'outline'}>{emp.store_role?.name || 'Akses bawaan'}</Badge>
                       </td>
                       <td className="p-4">
                         <div className="flex flex-wrap gap-1">
@@ -455,11 +477,12 @@ export default function EmployeesPage() {
                           )}
                         </div>
                       </td>
-                      {isAdmin() && (
+                      {showOutletColumn && (
                         <td className="p-4 text-sm text-muted-foreground">
                           {emp.store?.name || '-'}
                         </td>
                       )}
+                      {canManage && (
                       <td className="p-4">
                         <div className="text-sm space-y-1">
                           {emp.salary_type === 'auto' ? (
@@ -493,6 +516,8 @@ export default function EmployeesPage() {
                           )}
                         </div>
                       </td>
+                      )}
+                      {canManage && (
                       <td className="p-4">
                         <div className="flex justify-end gap-2">
                           <Button variant="ghost" size="icon" onClick={() => handleEdit(emp)}>
@@ -503,6 +528,7 @@ export default function EmployeesPage() {
                           </Button>
                         </div>
                       </td>
+                      )}
                     </tr>
                   ))
                 )}

@@ -47,6 +47,11 @@ class OrderController extends Controller
         }
 
         // Filter by date range
+        // Laporan: hanya bon yang pernah diedit
+        if ($request->boolean('edited')) {
+            $query->where('edit_count', '>', 0);
+        }
+
         if ($request->has('start_date')) {
             $query->whereDate('created_at', '>=', $request->start_date);
         }
@@ -244,8 +249,10 @@ class OrderController extends Controller
             $perUnit = $menuItem->parent
                 ? $menuItem->portion_value
                 : ((float)$orderItem->variant_stock_deduction ?: 1);
-            $stockItem->stock += $quantity * $perUnit;
-            $stockItem->save();
+            if ($menuItem->tracksMenuStock()) {
+                $stockItem->stock += $quantity * $perUnit;
+                $stockItem->save();
+            }
             return;
         }
 
@@ -306,6 +313,10 @@ class OrderController extends Controller
             'customer_longitude' => 'nullable|numeric|between:-180,180',
             'delivery_distance_km' => 'nullable|numeric|min:0',
             'customer_address' => 'nullable|string|max:500',
+            // Catatan transaksi (mis. No. resep & nama dokter di apotek)
+            'customer_notes' => 'nullable|string|max:500',
+            // Tagihan dari nomor Antrian Layanan (klinik / apotek)
+            'queue_ticket_id' => 'nullable|integer',
         ]);
         
         $storeId = null;
@@ -378,7 +389,17 @@ class OrderController extends Controller
                 'customer_longitude' => $validated['customer_longitude'] ?? null,
                 'delivery_distance_km' => $validated['delivery_distance_km'] ?? null,
                 'customer_address' => $validated['customer_address'] ?? null,
+                'customer_notes' => $validated['customer_notes'] ?? null,
             ]);
+
+            // Hubungkan nomor antrian layanan dengan tagihan ini (satu tiket = satu tagihan)
+            if (!empty($validated['queue_ticket_id'])) {
+                \App\Models\QueueTicket::withoutGlobalScope('store')
+                    ->where('id', $validated['queue_ticket_id'])
+                    ->where('store_id', $storeId)
+                    ->whereNull('order_id')
+                    ->update(['order_id' => $order->id]);
+            }
 
             $total = 0;
             $cogs = 0;
@@ -395,9 +416,10 @@ class OrderController extends Controller
                 $deductionAmount = $item['quantity'] * ($menuItem->parent ? $menuItem->portion_value : $variantStockDeduction);
                 
                 // Check stock availability (menu-level stock)
-                if (!$menuItem->uses_ingredients && $stockItem->stock < $deductionAmount) {
+                if ($menuItem->tracksMenuStock() && $stockItem->stock < $deductionAmount) {
                     throw new \Exception("Insufficient stock for {$menuItem->name} (Available: " . (float)$stockItem->stock . ")");
                 }
+                $this->assertNotExpired($menuItem);
 
                 // Cek & potong stok bahan sesuai pilihan Tipe / bahan opsional.
                 $ingredientResult = $this->applyIngredientDeductions($menuItem, $item);
@@ -429,7 +451,9 @@ class OrderController extends Controller
 
                 // Reduce menu-level stock (non-ingredient menus)
                 if (!$menuItem->uses_ingredients) {
-                    $stockItem->stock -= $deductionAmount;
+                    if ($menuItem->tracksMenuStock()) {
+                        $stockItem->stock -= $deductionAmount;
+                    }
                     $stockItem->save();
                 } else {
                     // Flush ingredient usage logs yang sudah di-buffer
@@ -576,7 +600,7 @@ class OrderController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $order->load(['items.menuItem', 'user', 'store']);
+        $order->load(['items.menuItem', 'user', 'store', 'table']);
 
         return response()->json($order);
     }
@@ -751,8 +775,13 @@ class OrderController extends Controller
             'items.*.removed_ingredient_ids.*' => 'integer',
             'items.*.batch_id' => 'nullable|integer|exists:order_item_batches,id',
             'customer_name' => 'nullable|string',
-            'order_type' => 'required|in:dine_in,takeaway',
+            'order_type' => 'required|in:dine_in,takeaway,delivery',
+            // Riwayat edit bon
+            'edit_reason' => 'nullable|string|max:255',
+            'edit_source' => 'nullable|string|max:30',
         ]);
+
+        $editSnapshot = \App\Services\OrderEditRecorder::snapshot($order);
 
         DB::beginTransaction();
         try {
@@ -780,9 +809,10 @@ class OrderController extends Controller
                 $deductionAmount = $item['quantity'] * ($menuItem->parent ? $menuItem->portion_value : $variantStockDeduction);
                 
                 // Check stock availability (menu-level stock)
-                if (!$menuItem->uses_ingredients && $stockItem->stock < $deductionAmount) {
+                if ($menuItem->tracksMenuStock() && $stockItem->stock < $deductionAmount) {
                     throw new \Exception("Insufficient stock for {$menuItem->name} (Available: " . (float)$stockItem->stock . ")");
                 }
+                $this->assertNotExpired($menuItem);
 
                 // Cek & potong stok bahan sesuai pilihan Tipe / bahan opsional.
                 $ingredientResult = $this->applyIngredientDeductions($menuItem, $item);
@@ -815,7 +845,9 @@ class OrderController extends Controller
 
                 // Reduce menu-level stock (non-ingredient menus)
                 if (!$menuItem->uses_ingredients) {
-                    $stockItem->stock -= $deductionAmount;
+                    if ($menuItem->tracksMenuStock()) {
+                        $stockItem->stock -= $deductionAmount;
+                    }
                     $stockItem->save();
                 }
 
@@ -871,6 +903,14 @@ class OrderController extends Controller
             $order->batches()->doesntHave('items')->delete();
 
             DB::commit();
+
+            \App\Services\OrderEditRecorder::record(
+                $request,
+                $order->fresh(),
+                $editSnapshot,
+                $validated['edit_source'] ?? 'kasir',
+                $validated['edit_reason'] ?? null,
+            );
 
             return response()->json($order->load(['items.menuItem', 'user', 'store', 'batches']));
         } catch (\Exception $e) {
@@ -941,9 +981,10 @@ class OrderController extends Controller
                 $deductionAmount = $item['quantity'] * ($menuItem->parent ? $menuItem->portion_value : $variantStockDeductionAddon);
                 
                 // Check stock availability (menu-level stock)
-                if (!$menuItem->uses_ingredients && $stockItem->stock < $deductionAmount) {
+                if ($menuItem->tracksMenuStock() && $stockItem->stock < $deductionAmount) {
                     throw new \Exception("Insufficient stock for {$menuItem->name} (Available: " . (float)$stockItem->stock . ")");
                 }
+                $this->assertNotExpired($menuItem);
 
                 // Cek & potong stok bahan sesuai pilihan Tipe / bahan opsional.
                 $ingredientResult = $this->applyIngredientDeductions($menuItem, $item);
@@ -967,7 +1008,9 @@ class OrderController extends Controller
 
                 // Reduce menu-level stock (non-ingredient menus)
                 if (!$menuItem->uses_ingredients) {
-                    $stockItem->stock -= $deductionAmount;
+                    if ($menuItem->tracksMenuStock()) {
+                        $stockItem->stock -= $deductionAmount;
+                    }
                     $stockItem->save();
                 }
 
@@ -1149,6 +1192,34 @@ class OrderController extends Controller
     }
 
     /**
+     * Riwayat edit satu bon.
+     * GET /api/orders/{order}/edits
+     */
+    public function edits(Request $request, Order $order)
+    {
+        return response()->json([
+            'order' => $order->only(['id', 'daily_number', 'customer_name', 'total', 'edit_count', 'last_edited_at', 'created_at']),
+            'edits' => $order->edits()->get(),
+            'sources' => \App\Models\OrderEdit::SOURCES,
+        ]);
+    }
+
+    /**
+     * Produk kedaluwarsa tidak boleh dijual bila outlet memakai modul Kedaluwarsa
+     * (apotek). Mencegah obat lewat tanggal terjual tanpa sengaja.
+     */
+    private function assertNotExpired(MenuItem $menuItem): void
+    {
+        if (!$menuItem->expired_at || !$menuItem->expired_at->lt(today())) {
+            return;
+        }
+        $store = $menuItem->store_id ? Store::find($menuItem->store_id) : null;
+        if ($store && $store->hasFeature('expiry')) {
+            throw new \Exception("{$menuItem->name} sudah kedaluwarsa sejak " . $menuItem->expired_at->format('d/m/Y') . ". Tidak bisa dijual.");
+        }
+    }
+
+    /**
      * Cancel an order (soft delete by changing status)
      * Restores inventory stock
      * All authenticated users (including karyawan) can cancel orders
@@ -1263,7 +1334,10 @@ class OrderController extends Controller
             'table_id' => 'nullable|exists:tables,id',
             'order_type' => 'sometimes|in:dine_in,takeaway',
             'payment_method' => 'sometimes|in:cash,card,qris',
+            'edit_reason' => 'nullable|string|max:255',
         ]);
+
+        $editSnapshot = \App\Services\OrderEditRecorder::snapshot($order);
 
         try {
             DB::beginTransaction();
@@ -1327,6 +1401,8 @@ class OrderController extends Controller
 
             $order->save();
             DB::commit();
+
+            \App\Services\OrderEditRecorder::record($request, $order->fresh(), $editSnapshot, 'detail', $validated['edit_reason'] ?? null);
 
             return response()->json([
                 'message' => 'Detail pesanan berhasil diperbarui',
