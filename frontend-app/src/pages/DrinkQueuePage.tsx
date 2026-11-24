@@ -363,7 +363,7 @@ const DrinkOrderCard = ({
 
                 {/* Footer */}
                 <div className="mt-2 pt-2 border-t flex items-center justify-between">
-                    <p className="text-[11px] text-muted-foreground truncate">Kasir: {order.user.name}</p>
+                    <p className="text-[11px] text-muted-foreground truncate">Kasir: {order.user?.name ?? '-'}</p>
                     <Button size="sm" variant="ghost" className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-primary" onClick={e => { e.stopPropagation(); onEditOrder(order); }}>
                         <Pencil className="h-3 w-3" /> Edit
                     </Button>

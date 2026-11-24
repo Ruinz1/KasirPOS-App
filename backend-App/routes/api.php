@@ -52,8 +52,11 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::get('/outlets', [OutletController::class, 'index']);
     Route::post('/outlets', [OutletController::class, 'store']);
     Route::post('/outlets/switch', [OutletController::class, 'switch']);
+    Route::get('/outlets/{outlet}/menu-items', [OutletController::class, 'menuItems']);
+    Route::post('/outlets/copy-menu', [OutletController::class, 'copyMenu']);
 
     // Role & akses karyawan buatan owner (berlaku di semua outlet owner)
+    Route::get('/my-access', [StaffRoleController::class, 'mine']);
     Route::get('/staff-roles', [StaffRoleController::class, 'index']);
     Route::post('/staff-roles', [StaffRoleController::class, 'store']);
     Route::put('/staff-roles/{id}', [StaffRoleController::class, 'update']);
@@ -81,6 +84,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::get('/inventory/calculate/total-value', [InventoryController::class, 'calculateTotalValue']);
     Route::post('/inventory', [InventoryController::class, 'store']);
     Route::post('/inventory/bulk-update', [InventoryController::class, 'bulkUpdate']);
+    Route::post('/inventory/import', [InventoryController::class, 'import']);
     Route::put('/inventory/{inventoryItem}', [InventoryController::class, 'update']);
     Route::delete('/inventory/{inventoryItem}', [InventoryController::class, 'destroy']);
 
@@ -140,6 +144,13 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::post('/order-batches/{batch}/pay', [OrderController::class, 'payBatch']);
     Route::post('/orders/{order}/payment-proof', [OrderController::class, 'uploadPaymentProof']);
     Route::put('/orders/{order}/details', [OrderController::class, 'updateOrderDetails']);
+    // Bayar per orang (per menu)
+    Route::get('/orders/{order}/split-payments', [\App\Http\Controllers\Api\OrderSplitPaymentController::class, 'show']);
+    Route::post('/orders/{order}/split-payments', [\App\Http\Controllers\Api\OrderSplitPaymentController::class, 'store']);
+    Route::delete('/orders/{order}/split-payments/{payment}', [\App\Http\Controllers\Api\OrderSplitPaymentController::class, 'destroy']);
+    // Parkir yang ikut ditagih di bon
+    Route::post('/orders/{order}/parking', [\App\Http\Controllers\Api\OrderParkingController::class, 'store']);
+    Route::delete('/orders/{order}/parking/{ticket}', [\App\Http\Controllers\Api\OrderParkingController::class, 'destroy']);
     Route::delete('/orders/{order}', [OrderController::class, 'destroy']);
     Route::get('/orders/report/sales', [OrderController::class, 'salesReport']);
     Route::get('/orders/report/hourly-heatmap', [OrderController::class, 'hourlyHeatmap']);
@@ -249,6 +260,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::get('/store', [StoreController::class, 'show']);
     Route::post('/store', [StoreController::class, 'store']);
     Route::put('/store', [StoreController::class, 'update']);
+    Route::put('/store/modules', [StoreController::class, 'updateModules']);
 
     // Delivery routes
     Route::post('/delivery/calculate', [StoreController::class, 'calculateDeliveryFee']);

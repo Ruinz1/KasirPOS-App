@@ -30,7 +30,10 @@ class ParkingTicketController extends Controller
             $query->where('status', 'active');
         }
 
-        $tickets = $query->orderBy('created_at', 'desc')->get();
+        $tickets = $query
+            ->with(['table:id,table_number', 'order:id,daily_number,customer_name,payment_status'])
+            ->orderBy('created_at', 'desc')
+            ->get();
 
         return response()->json($tickets);
     }
@@ -42,6 +45,8 @@ class ParkingTicketController extends Controller
     {
         $validated = $request->validate([
             'vehicle_type' => 'required|in:motor,mobil',
+            'is_ojol' => 'nullable|boolean',
+            'plate_number' => 'nullable|string|max:20',
         ]);
 
         $user = $request->user();
@@ -52,29 +57,10 @@ class ParkingTicketController extends Controller
         }
 
         $store = Store::findOrFail($storeId);
-        $fee = $store->parkingFeeFor($validated['vehicle_type']);
 
         DB::beginTransaction();
         try {
-            // Nomor urut karcis reset tiap hari per toko
-            $todayCount = ParkingTicket::where('store_id', $storeId)
-                ->whereDate('created_at', now()->toDateString())
-                ->lockForUpdate()
-                ->count();
-
-            $checkoutEnabled = $store->parking_checkout_enabled ?? true;
-
-            $ticket = ParkingTicket::create([
-                'ticket_number' => str_pad((string)($todayCount + 1), 4, '0', STR_PAD_LEFT),
-                'store_id' => $storeId,
-                'vehicle_type' => $validated['vehicle_type'],
-                'fee' => $fee,
-                // Jika toko tidak memakai proses jam keluar, karcis langsung selesai saat dicetak
-                'status' => $checkoutEnabled ? 'active' : 'checked_out',
-                'checked_in_by' => $user->id,
-                'checked_out_by' => $checkoutEnabled ? null : $user->id,
-                'checked_out_at' => $checkoutEnabled ? null : now(),
-            ]);
+            $ticket = ParkingTicket::issue($store, $user->id, $validated);
 
             DB::commit();
 
@@ -131,6 +117,9 @@ class ParkingTicketController extends Controller
             'total_motor' => $tickets->where('vehicle_type', 'motor')->count(),
             'total_mobil' => $tickets->where('vehicle_type', 'mobil')->count(),
             'total_revenue' => $tickets->where('status', 'checked_out')->sum('fee'),
+            'total_ojol' => $tickets->where('is_ojol', true)->count(),
+            // Parkir yang ikut ditagih di bon kasir (bukan karcis terpisah)
+            'total_from_orders' => $tickets->whereNotNull('order_id')->count(),
             'active_now' => $tickets->where('status', 'active')->count(),
         ]);
     }

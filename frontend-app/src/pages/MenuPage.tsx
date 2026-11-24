@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/hooks/useAuth';
+import { CopyMenuDialog } from '@/components/menu/CopyMenuDialog';
+import { Copy } from 'lucide-react';
 import api from '@/lib/api';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { formatCurrency } from '@/utils/calculations';
@@ -96,7 +98,8 @@ interface Store {
 const categories = ['Kopi', 'Non-Kopi', 'Teh', 'Makanan', 'Snack', 'Minuman'];
 
 export default function MenuPage() {
-  const { user, isAdmin, hasPermission, canEdit } = useAuth();
+  const { user, isAdmin, isOwner, hasPermission, canEdit } = useAuth();
+  const [showCopyMenu, setShowCopyMenu] = useState(false);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [inventoryItems, setInventoryItems] = useState<InventoryItem[]>([]);
   const [stores, setStores] = useState<Store[]>([]);
@@ -483,6 +486,14 @@ export default function MenuPage() {
                 </Select>
               </div>
             )}
+
+            {isOwner() && !(user as any)?.view_all_stores && (
+              <Button variant="outline" onClick={() => setShowCopyMenu(true)} title="Salin menu, resep & gambar dari outlet lain">
+                <Copy className="w-4 h-4 mr-2" />
+                Salin dari Outlet
+              </Button>
+            )}
+            <CopyMenuDialog open={showCopyMenu} onOpenChange={setShowCopyMenu} onCopied={() => fetchData()} />
 
             {hasPermission('manage_menu') && (!isAdmin() || menuStoreId) && (
               <Button variant="outline" onClick={() => setShowOrderManager(true)}>

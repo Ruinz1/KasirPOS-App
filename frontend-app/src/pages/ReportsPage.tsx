@@ -1,5 +1,7 @@
+import { ReceiptParking, ReceiptPayers } from '@/components/pos/ReceiptExtras';
 import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { EditedBadge, OrderEditHistoryDialog } from '@/components/OrderEditHistoryDialog';
+import { EntrySourceBadge, ENTRY_SOURCE_LABEL, entrySourceDetail } from '@/components/EntrySourceBadge';
 
 // Grafik dimuat terpisah agar halaman tetap tampil walau library grafik
 // (recharts, ~370 kB) belum selesai diunduh di device/jaringan lemah.
@@ -52,12 +54,21 @@ interface Store {
   name: string;
 }
 
+// Bayar per orang: uang per metode diambil dari rincian pembayaran tiap orang
+// (bisa > 2 metode dalam satu bon), bukan dari slot payment_method/second_*.
+const perPersonByMethod = (o: any, method: string): number | null =>
+  o.payments?.length
+    ? o.payments.filter((p: any) => p.method === method).reduce((s: number, p: any) => s + Number(p.amount || 0), 0)
+    : null;
+
 export default function ReportsPage() {
   const { user, isKaryawan, isAdmin, canEdit, hasPermission, loading: authLoading } = useAuth();
   const [stats, setStats] = useState<any>(null);
   const [orders, setOrders] = useState<any[]>([]);
   // Penanda bon yang sudah diedit
   const [editedOnly, setEditedOnly] = useState(false);
+  // Sumber bon: semua / sistem / offline / input manual
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'system' | 'offline' | 'manual'>('all');
   const [historyOrderId, setHistoryOrderId] = useState<number | null>(null);
   const [employees, setEmployees] = useState<any[]>([]);
   const [stores, setStores] = useState<Store[]>([]);
@@ -937,9 +948,12 @@ export default function ReportsPage() {
       'Tanggal': new Date(order.created_at).toLocaleDateString('id-ID'),
       'Jam': new Date(order.created_at).toLocaleTimeString('id-ID'),
       'Customer': order.customer_name || '-',
-      'Metode Pembayaran': order.second_payment_method
-        ? `${order.payment_method} + ${order.second_payment_method}`
-        : order.payment_method,
+      'Metode Pembayaran': (order as any).payments?.length
+        ? `Per orang: ${(order as any).payments.map((p: any) => `${p.payer_label} ${p.method}`).join(', ')}`
+        : order.second_payment_method
+          ? `${order.payment_method} + ${order.second_payment_method}`
+          : order.payment_method,
+      'Parkir': (order as any).parking_fee || 0,
       'Status': order.status === 'cancelled' ? 'Dibatalkan' :
         order.payment_status === 'pending' ? 'Belum Bayar' : 'Lunas',
       'Modal Awal': order.initial_cash || 0,
@@ -1963,6 +1977,8 @@ export default function ReportsPage() {
 
                       const sumByMethod = (method: string) =>
                         paidOrders.reduce((sum: number, o: any) => {
+                          const perPerson = perPersonByMethod(o, method);
+                          if (perPerson !== null) return sum + perPerson;
                           let s = 0;
                           if (o.payment_method === method) s += Number(o.paid_amount || o.total || 0);
                           if (o.second_payment_method === method) s += Number(o.second_paid_amount || 0);
@@ -2426,9 +2442,24 @@ export default function ReportsPage() {
         <div className="card-elevated p-6">
           {(() => {
             const editedCount = orders.filter((o) => (o.edit_count ?? 0) > 0).length;
+            const sourceCount = (k: string) => k === 'all' ? orders.length : orders.filter((o) => (o.entry_source || 'system') === k).length;
             return (
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <h3 className="font-display font-semibold text-lg">Riwayat Transaksi</h3>
+                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex rounded-full border border-border p-0.5 bg-background" role="group" aria-label="Sumber bon">
+                  {(['all', 'system', 'offline', 'manual'] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setSourceFilter(k)}
+                      aria-pressed={sourceFilter === k}
+                      className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${sourceFilter === k ? 'bg-primary text-primary-foreground' : 'hover:bg-secondary'}`}
+                    >
+                      {k === 'all' ? 'Semua sumber' : ENTRY_SOURCE_LABEL[k]} <span className="opacity-70 tabular-nums">{sourceCount(k)}</span>
+                    </button>
+                  ))}
+                </div>
                 <button
                   type="button"
                   onClick={() => setEditedOnly((v) => !v)}
@@ -2438,6 +2469,7 @@ export default function ReportsPage() {
                   Hanya bon yang diedit
                   <span className={`px-1.5 rounded-full text-xs tabular-nums ${editedOnly ? 'bg-background/30' : 'bg-warning/15 text-warning'}`}>{editedCount}</span>
                 </button>
+                </div>
               </div>
             );
           })()}
@@ -2467,12 +2499,16 @@ export default function ReportsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {orders.filter((o) => !editedOnly || (o.edit_count ?? 0) > 0).map((order) => (
+                  {orders.filter((o) => (!editedOnly || (o.edit_count ?? 0) > 0) && (sourceFilter === 'all' || (o.entry_source || 'system') === sourceFilter)).map((order) => (
                     <tr key={order.id} className="border-b border-border hover:bg-secondary/50">
                       <td className="py-3 px-4 text-sm font-mono">
                         <div className="flex flex-col items-start gap-1">
                           <span>#{order.daily_number || order.id}</span>
                           <EditedBadge count={order.edit_count} onClick={() => setHistoryOrderId(order.id)} />
+                          <EntrySourceBadge order={order} />
+                          {order.entry_source === 'manual' && (
+                            <span className="text-[10px] text-muted-foreground font-sans max-w-[180px] leading-tight">{entrySourceDetail(order).split(' · ').slice(1).join(' · ')}</span>
+                          )}
                         </div>
                       </td>
                       <td className="py-3 px-4 text-sm">
@@ -2578,6 +2614,8 @@ export default function ReportsPage() {
 
             const calculateMethodTotal = (method: string) => {
               return paidOrders.reduce((sum, o) => {
+                const perPerson = perPersonByMethod(o, method);
+                if (perPerson !== null) return sum + perPerson;
                 let orderSum = 0;
                 if (o.payment_method === method) orderSum += Number(o.paid_amount || 0);
                 if (o.second_payment_method === method) orderSum += Number(o.second_paid_amount || 0);
@@ -2587,6 +2625,7 @@ export default function ReportsPage() {
 
             const calculateMethodCount = (method: string) => {
               return paidOrders.reduce((count, o) => {
+                if ((o as any).payments?.length) return count + (o as any).payments.filter((p: any) => p.method === method).length;
                 let c = 0;
                 if (o.payment_method === method) c++;
                 if (o.second_payment_method === method) c++;
@@ -2970,6 +3009,7 @@ export default function ReportsPage() {
 
                       {/* Totals */}
                       <div className="mb-2 text-[10px] space-y-0.5">
+                        {<ReceiptParking order={selectedOrder as any} />}
                         {(selectedOrder as any).order_type === 'delivery' && (selectedOrder as any).delivery_fee > 0 && (
                           <>
                             {(selectedOrder as any).customer_address && (
@@ -3008,7 +3048,9 @@ export default function ReportsPage() {
                           <span>TOTAL</span>
                           <span>{formatCurrency(selectedOrder.total)}</span>
                         </div>
-                        {(selectedOrder as any).second_payment_method ? (
+                        {(selectedOrder as any).payments?.length ? (
+                          <ReceiptPayers order={selectedOrder as any} />
+                        ) : (selectedOrder as any).second_payment_method ? (
                           <>
                             <div className="text-center font-bold mt-1 mb-0.5 pt-0.5 border-t border-dashed border-black/30">
                               SPLIT BILL
@@ -3427,7 +3469,8 @@ export default function ReportsPage() {
               </div>
 
               <div className="mb-2 text-[10px] space-y-0.5">
-                {(selectedOrder as any).order_type === 'delivery' && (selectedOrder as any).delivery_fee > 0 && (
+                {<ReceiptParking order={selectedOrder as any} />}
+                        {(selectedOrder as any).order_type === 'delivery' && (selectedOrder as any).delivery_fee > 0 && (
                   <>
                     {(selectedOrder as any).customer_address && (
                       <div className="text-[9px] italic mb-1">Alamat: {(selectedOrder as any).customer_address}</div>
@@ -3465,7 +3508,9 @@ export default function ReportsPage() {
                   <span>TOTAL</span>
                   <span>{formatCurrency(selectedOrder.total)}</span>
                 </div>
-                {(selectedOrder as any).second_payment_method ? (
+                {(selectedOrder as any).payments?.length ? (
+                          <ReceiptPayers order={selectedOrder as any} />
+                        ) : (selectedOrder as any).second_payment_method ? (
                   <>
                     <div className="text-center font-bold mt-1 mb-0.5 pt-0.5 border-t border-dashed border-black/30">
                       SPLIT BILL

@@ -39,6 +39,10 @@ class Order extends Model
         'status',
         'edit_count',
         'last_edited_at',
+        'entry_source',
+        'entered_at',
+        'manual_reference',
+        'manual_reason',
         'queue_status',
         'drink_queue_status',
         'notes',
@@ -50,6 +54,7 @@ class Order extends Model
         'wa_points_status',
         'wa_points_sent_at',
         'delivery_fee',
+        'parking_fee',
         'customer_latitude',
         'customer_longitude',
         'delivery_distance_km',
@@ -57,12 +62,15 @@ class Order extends Model
     ];
 
     protected $casts = [
+        'entered_at' => 'datetime',
+        'last_edited_at' => 'datetime',
         'payment_proof' => 'array',
         'subtotal' => 'float',
         'tax_percentage' => 'float',
         'tax_amount' => 'float',
         'tax_inclusive' => 'boolean',
         'delivery_fee' => 'integer',
+        'parking_fee' => 'integer',
         'customer_latitude' => 'float',
         'customer_longitude' => 'float',
         'delivery_distance_km' => 'float',
@@ -81,7 +89,9 @@ class Order extends Model
      */
     public function user(): BelongsTo
     {
-        return $this->belongsTo(User::class);
+        // Tanpa filter toko: bon bisa dibuat oleh Super Admin (tidak terikat toko)
+        // atau karyawan yang sudah pindah outlet — namanya tetap harus tampil.
+        return $this->belongsTo(User::class)->withoutGlobalScopes();
     }
 
     /**
@@ -108,6 +118,51 @@ class Order extends Model
     public function edits(): HasMany
     {
         return $this->hasMany(OrderEdit::class)->latest()->orderByDesc('id');
+    }
+
+    /** Pembayaran per orang (bayar per menu). */
+    public function payments(): HasMany
+    {
+        return $this->hasMany(OrderPayment::class)->orderBy('id');
+    }
+
+    /** Kendaraan yang parkirnya ikut ditagih di bon ini. */
+    public function parkingTickets(): HasMany
+    {
+        return $this->hasMany(ParkingTicket::class);
+    }
+
+    /**
+     * Rincian uang masuk per metode bayar untuk tagihan induk (tanpa batch
+     * tambahan yang dibayar terpisah). Dipakai rekap shift & laporan.
+     *
+     *  - Bayar per orang : jumlah per metode dari order_payments.
+     *  - Split 2 metode  : metode kedua = second_paid_amount, sisanya metode pertama.
+     *  - Biasa           : seluruh tagihan ke metode pertama.
+     *
+     * @return array<string, float>
+     */
+    public function paymentBreakdown(?float $baseTotal = null): array
+    {
+        $baseTotal ??= (float) $this->total;
+
+        $payments = $this->relationLoaded('payments') ? $this->payments : $this->payments()->get();
+        if ($payments->isNotEmpty()) {
+            return $payments->groupBy('method')->map(fn ($rows) => (float) $rows->sum('amount'))->all();
+        }
+
+        if (!$this->payment_method) {
+            return [];
+        }
+
+        if ($this->second_payment_method && (float) $this->second_paid_amount > 0) {
+            $second = min((float) $this->second_paid_amount, $baseTotal);
+            $out = [$this->payment_method => $baseTotal - $second];
+            $out[$this->second_payment_method] = ($out[$this->second_payment_method] ?? 0) + $second;
+            return $out;
+        }
+
+        return [$this->payment_method => $baseTotal];
     }
 
     public function table(): BelongsTo
@@ -157,6 +212,10 @@ class Order extends Model
             $this->subtotal = $gross;
             $this->total = $gross + $taxAmount;
         }
+
+        // Biaya parkir ikut ditagih tapi bukan penjualan: tidak kena pajak dan
+        // tidak masuk subtotal/laba.
+        $this->total = (float) $this->total + (int) ($this->parking_fee ?? 0);
 
         $this->cogs = $cogs;
         // Pajak adalah titipan untuk negara, bukan pendapatan toko, jadi laba

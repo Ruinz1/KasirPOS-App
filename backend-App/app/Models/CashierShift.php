@@ -104,7 +104,10 @@ class CashierShift extends Model
         // dikeluarkan dari total order agar tidak terhitung dua kali di metode induk.
         // Yang dikeluarkan harus nilai TERTAGIH batch (subtotal + pajak), sebab
         // $order->total juga sudah termasuk pajak batch tersebut.
-        $batches = OrderItemBatch::whereIn('order_id', $orders->pluck('id'))->get();
+        // Batch yang ikut dibayar per orang sudah terhitung di order_payments.
+        $batches = OrderItemBatch::whereIn('order_id', $orders->pluck('id'))
+            ->where('paid_via_split', false)
+            ->get();
         $batchBilled = fn ($batch) => (float) ($batch->total ?: $batch->subtotal);
         $batchBilledByOrder = $batches->groupBy('order_id')->map(
             fn ($rows) => $rows->sum($batchBilled)
@@ -115,32 +118,40 @@ class CashierShift extends Model
         $paidBatches = $batches->where('payment_status', 'paid');
         $batchSalesBy = fn ($method) => $paidBatches->where('payment_method', $method)->sum($batchBilled);
 
-        // Cash sales: orders paid with cash (primary payment method)
+        // Uang per metode bayar dari tagihan induk tiap order. Order::paymentBreakdown
+        // menangani bayar biasa, split 2 metode, dan bayar per orang (order_payments).
+        // Split 2 metode dulu menghitung metode pertama sebesar total penuh sehingga
+        // bagian metode kedua terhitung dua kali — sekarang metode pertama = sisa.
+        $orders->loadMissing('payments');
+        $salesBy = ['cash' => 0.0, 'qris' => 0.0, 'card' => 0.0];
+        foreach ($orders as $order) {
+            // Bayar nanti tanpa pembayaran apa pun dihitung di paylater
+            if (!$order->payment_method && $order->payments->isEmpty()) {
+                continue;
+            }
+            foreach ($order->paymentBreakdown($orderBaseTotal($order)) as $method => $amount) {
+                if (isset($salesBy[$method])) {
+                    $salesBy[$method] += $amount;
+                }
+            }
+        }
+
         $cashOrders = $orders->where('payment_method', 'cash');
-        $cashSales = $cashOrders->sum($orderBaseTotal);
+        $cashSales = $salesBy['cash'] + $batchSalesBy('cash');
 
-        // Also include cash portion from split payments (second_payment_method = cash)
-        $splitCashOrders = $orders->where('second_payment_method', 'cash');
-        $splitCashSales = $splitCashOrders->sum('second_paid_amount');
-        $cashSales += $splitCashSales + $batchSalesBy('cash');
-
-        // Cash change: kembalian dari pembayaran cash (order induk + tambahan tunai)
+        // Cash change: kembalian dari pembayaran cash (order induk + tambahan tunai).
+        // Bayar per orang menyimpan kembalian per orang & nilai bon sudah bersih (change_amount 0).
         $cashChange = $cashOrders->sum('change_amount')
             + $paidBatches->where('payment_method', 'cash')->sum('change_amount');
 
-        // QRIS sales
-        $qrisSales = $orders->where('payment_method', 'qris')->sum($orderBaseTotal);
-        $splitQrisSales = $orders->where('second_payment_method', 'qris')->sum('second_paid_amount');
-        $qrisSales += $splitQrisSales + $batchSalesBy('qris');
-
-        // Card sales
-        $cardSales = $orders->where('payment_method', 'card')->sum($orderBaseTotal);
-        $splitCardSales = $orders->where('second_payment_method', 'card')->sum('second_paid_amount');
-        $cardSales += $splitCardSales + $batchSalesBy('card');
+        $qrisSales = $salesBy['qris'] + $batchSalesBy('qris');
+        $cardSales = $salesBy['card'] + $batchSalesBy('card');
 
         // Paylater sales (payment_method is null or payment_status is pending)
         // Paylater: order induk belum dibayar + tagihan tambahan yang belum dibayar
-        $paylaterSales = $orders->whereNull('payment_method')->sum($orderBaseTotal)
+        // (bon yang baru dibayar sebagian per orang: hanya sisanya yang paylater)
+        $paylaterSales = $orders->whereNull('payment_method')
+                ->sum(fn ($o) => max(0, $orderBaseTotal($o) - (float) $o->payments->sum('amount')))
             + $batches->where('payment_status', 'pending')->sum($batchBilled);
 
         // Daily Shopping (belanja) expenses associated with this shift

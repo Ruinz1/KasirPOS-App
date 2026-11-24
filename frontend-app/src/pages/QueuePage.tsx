@@ -812,7 +812,7 @@ const QueuePage = () => {
                                                         )}
                                                     </div>
                                                     <div className="mt-2 pt-2 border-t flex items-center justify-between">
-                                                        <p className="text-xs text-muted-foreground truncate">Kasir: {order.user.name}</p>
+                                                        <p className="text-xs text-muted-foreground truncate">Kasir: {order.user?.name ?? '-'}</p>
                                                         <Button size="sm" variant="ghost" className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-primary hover:bg-primary/10" onClick={(e) => { e.stopPropagation(); setEditingOrder(order); setShowEditDialog(true); }} title="Edit pesanan">
                                                             <Pencil className="h-3 w-3" /> Edit
                                                         </Button>
@@ -967,7 +967,7 @@ const QueuePage = () => {
                                                         )}
                                                     </div>
                                                     <div className="mt-2 pt-2 border-t flex items-center justify-between">
-                                                        <p className="text-xs text-muted-foreground truncate">Kasir: {order.user.name}</p>
+                                                        <p className="text-xs text-muted-foreground truncate">Kasir: {order.user?.name ?? '-'}</p>
                                                         <Button size="sm" variant="ghost" className="h-6 px-2 text-xs gap-1 text-muted-foreground hover:text-primary hover:bg-primary/10" onClick={(e) => { e.stopPropagation(); setEditingOrder(order); setShowEditDialog(true); }} title="Edit pesanan">
                                                             <Pencil className="h-3 w-3" /> Edit
                                                         </Button>

@@ -1,3 +1,5 @@
+import { InventoryImportDialog } from '@/components/inventory/InventoryImportDialog';
+import { FileSpreadsheet } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import api from '@/lib/api';
@@ -61,6 +63,7 @@ export default function InventoryPage() {
   const [activeFilter, setActiveFilter] = useState<'all' | 'stock' | 'equipment_all' | 'Baik' | 'Rusak' | 'Hilang' | 'Maintenance' | 'Tidak Digunakan'>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [isBulkUpdateDialogOpen, setIsBulkUpdateDialogOpen] = useState(false);
   const [bulkUpdateItems, setBulkUpdateItems] = useState<Array<{id: number, current_stock: string, name: string, unit: string}>>([]);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
@@ -449,6 +452,16 @@ export default function InventoryPage() {
                   </SelectContent>
                 </Select>
               </div>
+            )}
+
+            {hasPermission('manage_inventory') && !isAdmin() && (
+              <>
+                <Button variant="outline" onClick={() => setShowImport(true)} title="Impor stok bahan & inventaris dari Excel">
+                  <FileSpreadsheet className="w-4 h-4 mr-2" />
+                  Impor Excel
+                </Button>
+                <InventoryImportDialog open={showImport} onOpenChange={setShowImport} onImported={() => fetchItems()} />
+              </>
             )}
 
             {hasPermission('manage_inventory') && (

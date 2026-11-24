@@ -428,7 +428,7 @@ function StoreDashboard() {
                       <div key={order.id} className="flex items-center justify-between p-4 bg-secondary/50 rounded-lg">
                         <div>
                           <p className="font-medium">#{order.id} - {order.customer_name || 'Customer'}</p>
-                          <p className="text-sm text-muted-foreground"> {order.user.name} • {new Date(order.created_at).toLocaleTimeString('id-ID')} </p>
+                          <p className="text-sm text-muted-foreground"> {order.user?.name ?? '-'} • {new Date(order.created_at).toLocaleTimeString('id-ID')} </p>
                         </div>
                         <p className="font-bold text-lg">{formatCurrency(order.total)}</p>
                       </div>

@@ -9,6 +9,14 @@ import { useBusiness } from '@/lib/business';
 import { getPosProfile, daysToExpiry } from '@/lib/posProfile';
 import { EditQueueOrderDialog } from '@/components/EditQueueOrderDialog';
 import { EditedBadge, OrderEditHistoryDialog } from '@/components/OrderEditHistoryDialog';
+import { EntrySourceBadge } from '@/components/EntrySourceBadge';
+import { ParkingPicker } from '@/components/pos/ParkingPicker';
+import { OrderParkingDialog } from '@/components/pos/OrderParkingDialog';
+import { SplitPerItemDialog } from '@/components/pos/SplitPerItemDialog';
+import { ReceiptParking, ReceiptPayers } from '@/components/pos/ReceiptExtras';
+import { type ParkingVehicle, parkingTotal, summarizeVehiclesText } from '@/lib/parking';
+import { SquareParking, Users } from 'lucide-react';
+import { NotebookPen } from 'lucide-react';
 import { History as HistoryIcon, Pencil } from 'lucide-react';
 import { groupByCategory, sortByMenuOrder, useMenuCategories } from '@/lib/menuCategories';
 import {
@@ -178,7 +186,17 @@ export default function POSPage() {
   const [currentOrder, setCurrentOrder] = useState<Order | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'qris'>('cash');
   // Jenis usaha: non-F&B tidak punya Dine In / meja, default langsung bawa pulang.
-  const { has: hasFeature, isFnb, itemLabel, loaded: businessLoaded, type: businessType, features: businessFeatures, typeLabel } = useBusiness();
+  const { has: hasFeature, isFnb, itemLabel, loaded: businessLoaded, type: businessType, features: businessFeatures, typeLabel, store: businessStore } = useBusiness();
+  // Parkir langsung dari kasir: kendaraan pelanggan ikut ditagih di bon
+  const canPark = hasFeature('parking');
+  const parkingFees = {
+    motor: Number((businessStore as any)?.parking_fee_motor ?? 2000),
+    mobil: Number((businessStore as any)?.parking_fee_mobil ?? 5000),
+  };
+  const [parkingVehicles, setParkingVehicles] = useState<ParkingVehicle[]>([]);
+  // Bayar per orang (per menu) & parkir untuk bon yang sudah ada
+  const [splitOrder, setSplitOrder] = useState<{ id: number; label: string } | null>(null);
+  const [parkingOrder, setParkingOrder] = useState<any | null>(null);
   const pos = getPosProfile(businessType, businessFeatures, itemLabel);
   const searchInputRef = useRef<HTMLInputElement>(null);
   // Apotek: data resep dokter (disimpan di catatan transaksi)
@@ -207,6 +225,15 @@ export default function POSPage() {
   const [showSettleEdit, setShowSettleEdit] = useState(false);
   const [historyOrderId, setHistoryOrderId] = useState<number | null>(null);
   const [listEditOrder, setListEditOrder] = useState<Order | null>(null);
+  // Input bon manual: pesanan yang dicatat di kertas saat sistem down, diinput belakangan
+  const nowLocal = () => {
+    const d = new Date();
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0, 16);
+  };
+  const [manualMode, setManualMode] = useState<{ occurredAt: string; reference: string; reason: string } | null>(null);
+  const [showManualDialog, setShowManualDialog] = useState(false);
+  const [manualDraft, setManualDraft] = useState({ occurredAt: '', reference: '', reason: 'Sistem down' });
 
   // Admin Store Selection
   const [stores, setStores] = useState<Store[]>([]);
@@ -927,6 +954,7 @@ export default function POSPage() {
     setPaidAmount('');
     setDeliveryInfo(null);
     setSelectedTableId(null);
+    setParkingVehicles([]);
   };
 
   // Helper function to get discounted price
@@ -962,7 +990,12 @@ export default function POSPage() {
   // cartTotal = nilai sebelum pajak (DPP). Dipakai untuk HPP/laba.
   const cartTotal = taxInclusive ? cartGross - cartTax : cartGross;
   // cartGrandTotal = yang ditagih ke pelanggan.
-  const cartGrandTotal = taxInclusive ? cartGross : cartGross + cartTax;
+  // Parkir ditagih di atas total (tidak kena pajak); hanya untuk bon baru.
+  const cartParkingFee = canPark && orderType !== 'delivery' && !editingOrderId && !addToOrderId
+    ? parkingTotal(parkingVehicles, parkingFees)
+    : 0;
+  const cartParkingActive = canPark && orderType !== 'delivery' && !editingOrderId && !addToOrderId && parkingVehicles.length > 0;
+  const cartGrandTotal = (taxInclusive ? cartGross : cartGross + cartTax) + cartParkingFee;
   const cartCogs = cart.reduce((sum, item) => sum + ((item.menuItem.cogs || 0) * item.quantity), 0);
   // Pajak bukan pendapatan toko, jadi laba tetap dihitung dari nilai sebelum pajak.
   const cartProfit = cartTotal - cartCogs;
@@ -983,7 +1016,7 @@ export default function POSPage() {
     );
   };
 
-  const handleCheckout = async (paymentStatusOrEvent: 'paid' | 'pending' | React.MouseEvent | any = 'paid') => {
+  const handleCheckout = async (paymentStatusOrEvent: 'paid' | 'pending' | React.MouseEvent | any = 'paid', opts: { splitPerPerson?: boolean } = {}) => {
     // Handle if called directly from onClick (event object) or with specific status
     const paymentStatus = typeof paymentStatusOrEvent === 'string' ? paymentStatusOrEvent : 'paid';
 
@@ -1039,6 +1072,11 @@ export default function POSPage() {
       }).join('')}
             </ul>
           </div>
+          ${cartParkingActive ? `
+            <div class="flex justify-between items-center text-sm mb-1">
+              <span>Parkir (${summarizeVehiclesText(parkingVehicles)})</span>
+              <span>${cartParkingFee ? formatCurrency(cartParkingFee) : 'Gratis'}</span>
+            </div>` : ''}
           <div class="flex justify-between items-center text-lg font-bold border-t border-gray-300 dark:border-gray-600 pt-2 mt-2">
             <span>Total Tagihan:</span>
             <span class="text-primary">${formatCurrency(cartGrandTotal)}</span>
@@ -1234,6 +1272,17 @@ export default function POSPage() {
           items: formatOrderItemsPayload(cart),
           customer_notes: buildCustomerNotes(),
           queue_ticket_id: queueTicketId,
+          ...(cartParkingActive ? {
+            parking: parkingVehicles.map((v) => ({ ...v, plate_number: v.plate_number?.trim() || null })),
+          } : {}),
+          ...(manualMode ? {
+            entry_source: 'manual',
+            // datetime-local = jam lokal kasir → kirim lengkap dengan zona waktunya
+            occurred_at: new Date(manualMode.occurredAt).toISOString(),
+            manual_reference: manualMode.reference.trim() || null,
+            manual_reason: manualMode.reason.trim(),
+            send_points_wa: false,
+          } : {}),
           // Delivery data
           ...(orderType === 'delivery' && deliveryInfo ? {
             delivery_fee: deliveryInfo.delivery_fee,
@@ -1280,6 +1329,18 @@ export default function POSPage() {
         fetchPendingOrders();
         fetchAvailableTables();
 
+        if (opts.splitPerPerson) {
+          setSplitOrder({ id: response.data.id, label: `#${response.data.daily_number}` });
+          return;
+        }
+
+        if (manualMode) {
+          // Bon kertas sudah ada — tidak perlu cetak. Siapkan untuk bon manual berikutnya.
+          toast.success(`Bon manual #${response.data.daily_number}${manualMode.reference ? ` (${manualMode.reference})` : ''} tersimpan`);
+          setManualMode({ ...manualMode, reference: '' });
+          return;
+        }
+
         setShowReceipt(true);
         setReceiptMode('customer');
 
@@ -1292,11 +1353,15 @@ export default function POSPage() {
       }
     } catch (error: any) {
       console.error('Checkout failed:', error);
-      toast.error(error.response?.data?.error || 'Transaksi gagal');
+      toast.error(error.response?.data?.error || error.response?.data?.message || 'Transaksi gagal');
     }
   };
 
   const handleSettleOrder = (order: Order) => {
+    if ((order as any).payments?.length) {
+      setSplitOrder({ id: order.id, label: `#${order.daily_number}` });
+      return;
+    }
     setSettlingOrder(order);
     setPaymentMethod(order.payment_method as any || 'cash');
     setPaidAmount('');
@@ -1588,6 +1653,70 @@ export default function POSPage() {
 
   return (
     <MainLayout>
+      {/* Mode input bon manual */}
+      {manualMode && (
+        <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-violet-600 text-white text-sm">
+          <NotebookPen className="w-4 h-4 shrink-0" />
+          <span className="flex-1 min-w-0">
+            <b>Mode input bon manual</b> — jam asli {new Date(manualMode.occurredAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}
+            {manualMode.reference ? ` · bon kertas ${manualMode.reference}` : ' · isi no. bon kertas'} · {manualMode.reason}
+          </span>
+          <Button size="sm" variant="secondary" className="h-7" onClick={() => { setManualDraft(manualMode); setShowManualDialog(true); }}>Ubah</Button>
+          <Button size="sm" variant="secondary" className="h-7" onClick={() => { setManualMode(null); toast.info('Kembali ke mode kasir normal'); }}>Selesai</Button>
+        </div>
+      )}
+
+      <Dialog open={showManualDialog} onOpenChange={setShowManualDialog}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2"><NotebookPen className="w-5 h-5 text-violet-600" />Input Bon Manual</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              Untuk pesanan yang dicatat di kertas saat sistem down / listrik padam. Bon akan tersimpan dengan
+              <b> jam aslinya</b> dan diberi penanda <b>Input Manual</b> di laporan. Struk tidak dicetak ulang.
+            </p>
+            <div className="space-y-1.5">
+              <label htmlFor="manual-time" className="text-sm font-medium">Jam transaksi asli *</label>
+              <Input id="manual-time" type="datetime-local" max={nowLocal()} value={manualDraft.occurredAt}
+                onChange={(e) => setManualDraft({ ...manualDraft, occurredAt: e.target.value })} />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="manual-ref" className="text-sm font-medium">No. bon kertas</label>
+              <Input id="manual-ref" placeholder="Mis. K-012" maxLength={50} value={manualDraft.reference}
+                onChange={(e) => setManualDraft({ ...manualDraft, reference: e.target.value })} />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="manual-reason" className="text-sm font-medium">Alasan *</label>
+              <div className="flex flex-wrap gap-1.5">
+                {['Sistem down', 'Internet putus', 'Listrik padam', 'Perangkat rusak', 'Antrian ramai'].map((r) => (
+                  <button key={r} type="button" onClick={() => setManualDraft({ ...manualDraft, reason: r })}
+                    className={`px-2.5 py-1 rounded-full text-xs border ${manualDraft.reason === r ? 'bg-violet-600 text-white border-violet-600' : 'border-border hover:bg-secondary'}`}>
+                    {r}
+                  </button>
+                ))}
+              </div>
+              <Input id="manual-reason" value={manualDraft.reason} maxLength={255}
+                onChange={(e) => setManualDraft({ ...manualDraft, reason: e.target.value })} />
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" onClick={() => setShowManualDialog(false)}>Batal</Button>
+              <Button
+                className="bg-violet-600 hover:bg-violet-700 text-white"
+                disabled={!manualDraft.occurredAt || !manualDraft.reason.trim() || new Date(manualDraft.occurredAt) > new Date()}
+                onClick={() => {
+                  setManualMode({ ...manualDraft, reason: manualDraft.reason.trim() });
+                  setShowManualDialog(false);
+                  toast.info('Mode input bon manual aktif — masukkan pesanan dari bon kertas');
+                }}
+              >
+                Mulai Input
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       {/* Banner status offline / antrian transaksi offline */}
       {(!isOnline || offlineOrderCount > 0) && (
         <div className={`flex items-center justify-between gap-3 px-4 py-2 text-sm font-medium print:hidden ${!isOnline ? 'bg-destructive text-destructive-foreground' : 'bg-amber-500 text-white'}`}>
@@ -1651,6 +1780,7 @@ export default function POSPage() {
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <h3 className="font-bold text-lg">#{order.daily_number} - {order.customer_name || 'Tanpa Nama'}</h3>
                                   <EditedBadge count={(order as any).edit_count} onClick={() => setHistoryOrderId(order.id)} />
+                                  <EntrySourceBadge order={order as any} />
                                   {/* Nomor meja supaya kasir tahu pesanan ini milik meja mana */}
                                   {orderTableNumber(order) ? (
                                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary text-primary-foreground text-xs font-bold">
@@ -1750,6 +1880,18 @@ export default function POSPage() {
                                         <span className="font-semibold">{formatCurrency(deliveryFee)}</span>
                                       </div>
                                     )}
+                                    {((order as any).parking_tickets?.length ?? 0) > 0 && (
+                                      <div className="flex justify-between text-sm">
+                                        <span className="text-muted-foreground">Parkir ({summarizeVehiclesText((order as any).parking_tickets)})</span>
+                                        <span className="font-semibold">{Number((order as any).parking_fee) ? formatCurrency(Number((order as any).parking_fee)) : 'Gratis'}</span>
+                                      </div>
+                                    )}
+                                    {((order as any).payments?.length ?? 0) > 0 && order.payment_status === 'pending' && (
+                                      <div className="flex justify-between text-sm text-success">
+                                        <span>Sudah dibayar {(order as any).payments.length} orang</span>
+                                        <span className="font-semibold">{formatCurrency((order as any).payments.reduce((s: number, p: any) => s + Number(p.amount), 0))}</span>
+                                      </div>
+                                    )}
                                     {orderTax > 0 && (
                                       <div className="flex justify-between text-sm text-amber-600">
                                         <span>
@@ -1800,6 +1942,16 @@ export default function POSPage() {
                               <Pencil className="w-4 h-4 mr-1" />
                               Edit
                             </button>
+                            {canPark && (order.payment_status === 'pending' || ((order as any).parking_tickets?.length ?? 0) > 0) && (
+                              <button
+                                className="btn-outline px-3 py-2 text-sm"
+                                onClick={() => setParkingOrder(order)}
+                                title="Kendaraan pelanggan di bon ini (tambah bila ada yang menyusul)"
+                              >
+                                <SquareParking className="w-4 h-4 mr-1" />
+                                {(order as any).parking_tickets?.length ? (order as any).parking_tickets.length : 'Parkir'}
+                              </button>
+                            )}
                             {order.payment_status === 'pending' && (
                               <button
                                 className="btn-primary px-6 py-2"
@@ -1871,6 +2023,32 @@ export default function POSPage() {
             }}
           />
           <OrderEditHistoryDialog orderId={historyOrderId} onOpenChange={(open) => !open && setHistoryOrderId(null)} />
+          <OrderParkingDialog
+            order={parkingOrder}
+            fees={parkingFees}
+            onOpenChange={(open) => !open && setParkingOrder(null)}
+            onChanged={() => fetchPendingOrders()}
+          />
+          <SplitPerItemDialog
+            orderId={splitOrder?.id ?? null}
+            orderLabel={splitOrder?.label}
+            sendPointsWa={sendPointsWa}
+            onOpenChange={(open) => {
+              if (!open) {
+                setSplitOrder(null);
+                fetchPendingOrders();
+              }
+            }}
+            onPaid={(order) => {
+              setSplitOrder(null);
+              fetchPendingOrders();
+              fetchAvailableTables();
+              setCurrentOrder(order);
+              setReceiptMode('customer');
+              setShowReceipt(true);
+              setTimeout(() => printReceipt(), 500);
+            }}
+          />
 
           <Dialog open={!!settlingOrder} onOpenChange={(open) => !open && setSettlingOrder(null)}>
             <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
@@ -2002,6 +2180,21 @@ export default function POSPage() {
                         />
                       </button>
                     </div>
+                  )}
+
+                  {/* Bayar per orang: tiap orang bayar menunya sendiri dengan metode masing-masing */}
+                  {!((settlingOrder.paid_amount || 0) > 0) && (
+                    <button
+                      className="w-full flex items-center justify-center gap-2 p-3 rounded-xl border-2 border-dashed border-primary/40 text-primary font-semibold hover:bg-primary/5"
+                      onClick={() => {
+                        setSplitOrder({ id: settlingOrder.id, label: `#${settlingOrder.daily_number}` });
+                        setSettlingOrder(null);
+                      }}
+                    >
+                      <Users className="w-5 h-5" />
+                      Bayar per Orang (per menu)
+                      <span className="text-xs font-normal text-muted-foreground">mis. 2 cash + 1 transfer</span>
+                    </button>
                   )}
 
                   {/* Split Bill Toggle */}
@@ -2476,6 +2669,17 @@ export default function POSPage() {
               </div>
               <div className="flex items-center gap-3">
                 <button
+                  className={`relative p-2 rounded-full transition-colors ${manualMode ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300' : 'hover:bg-secondary text-muted-foreground'}`}
+                  onClick={() => {
+                    setManualDraft(manualMode ?? { occurredAt: nowLocal(), reference: '', reason: 'Sistem down' });
+                    setShowManualDialog(true);
+                  }}
+                  title="Input bon manual (pesanan dicatat di kertas saat sistem down)"
+                  aria-label="Input bon manual"
+                >
+                  <NotebookPen className="w-5 h-5" />
+                </button>
+                <button
                   className="relative p-2 rounded-full hover:bg-secondary transition-colors"
                   onClick={() => setShowPendingList(true)}
                   title="Pesanan Pending"
@@ -2864,6 +3068,10 @@ export default function POSPage() {
                 </SelectContent>
               </Select>
             )}
+            {/* Parkir: tanya pelanggan sekalian saat input menu (1 meja bisa beberapa kendaraan) */}
+            {canPark && orderType !== 'delivery' && !editingOrderId && !addToOrderId && (
+              <ParkingPicker value={parkingVehicles} onChange={setParkingVehicles} fees={parkingFees} />
+            )}
             {/* Delivery Location Picker */}
             {orderType === 'delivery' && (
               <DeliveryLocationPicker
@@ -3220,6 +3428,12 @@ export default function POSPage() {
                   </p>
                 </>
               )}
+              {cartParkingActive && (
+                <div className="flex items-center justify-between mb-1">
+                  <span className="text-sm flex items-center gap-1"><SquareParking className="w-3.5 h-3.5" /> Parkir ({summarizeVehiclesText(parkingVehicles)})</span>
+                  <span className="font-semibold">{cartParkingFee ? formatCurrency(cartParkingFee) : 'Gratis'}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between border-t border-border pt-2 mt-1">
                 <span className="font-bold text-sm">Total</span>
                 <span className="text-xl md:text-2xl font-bold">{formatCurrency(cartGrandTotal)}</span>
@@ -3276,7 +3490,12 @@ export default function POSPage() {
                   Subtotal {formatCurrency(cartTotal)} + {taxLabel} {formatCurrency(cartTax)}
                 </p>
               )}
-              {cartTax <= 0 && <div className="mb-5" />}
+              {cartParkingActive && (
+                <p className="text-center text-xs text-muted-foreground -mt-4 mb-5">
+                  termasuk parkir {summarizeVehiclesText(parkingVehicles)} ({formatCurrency(cartParkingFee)})
+                </p>
+              )}
+              {cartTax <= 0 && !cartParkingActive && <div className="mb-5" />}
 
               {(dineInAvailable || deliveryAvailable) && <p className="text-sm text-muted-foreground mb-3">Tipe Pesanan</p>}
               <div className={`grid gap-3 mb-6 ${[dineInAvailable, true, deliveryAvailable].filter(Boolean).length === 3 ? 'grid-cols-3' : 'grid-cols-2'} ${!dineInAvailable && !deliveryAvailable ? 'hidden' : ''}`}>
@@ -3512,6 +3731,16 @@ export default function POSPage() {
                   {editingOrderId ? 'Simpan Perubahan' : 'Bayar Sekarang'}
                 </button>
               </div>
+              {!editingOrderId && !addToOrderId && !manualMode && (
+                <button
+                  className="mt-3 w-full btn-outline py-3 text-sm font-semibold flex items-center justify-center gap-2"
+                  onClick={() => handleCheckout('pending', { splitPerPerson: true })}
+                  title="Tiap orang membayar menunya sendiri (mis. 2 orang cash, 1 orang transfer)"
+                >
+                  <Users className="w-4 h-4" />
+                  Bayar per Orang (per menu)
+                </button>
+              )}
             </div>
           </DialogContent>
         </Dialog>
@@ -3805,6 +4034,7 @@ export default function POSPage() {
                       {/* Totals */}
                       <div className="mb-2 text-[10px] space-y-0.5">
                         {/* Ongkir untuk delivery */}
+                        {<ReceiptParking order={currentOrder as any} />}
                         {(currentOrder as any).order_type === 'delivery' && (currentOrder as any).delivery_fee > 0 && (
                           <>
                             {(currentOrder as any).customer_address && (
@@ -3843,7 +4073,9 @@ export default function POSPage() {
                           <span>TOTAL</span>
                           <span>{formatCurrency(currentOrder.total)}</span>
                         </div>
-                        {(currentOrder as any).second_payment_method ? (
+                        {(currentOrder as any).payments?.length ? (
+                          <ReceiptPayers order={currentOrder as any} />
+                        ) : (currentOrder as any).second_payment_method ? (
                           <>
                             <div className="text-center font-bold mt-1 mb-0.5 pt-0.5 border-t border-dashed border-black/30">
                               SPLIT BILL
@@ -4138,7 +4370,8 @@ export default function POSPage() {
 
             {/* Totals */}
             <div className="mb-2 text-[10px] space-y-0.5">
-              {(currentOrder as any).order_type === 'delivery' && (currentOrder as any).delivery_fee > 0 && (
+              {<ReceiptParking order={currentOrder as any} />}
+                        {(currentOrder as any).order_type === 'delivery' && (currentOrder as any).delivery_fee > 0 && (
                 <>
                   {(currentOrder as any).customer_address && (
                     <div className="text-[9px] italic mb-1">Alamat: {(currentOrder as any).customer_address}</div>
@@ -4182,7 +4415,9 @@ export default function POSPage() {
                 <span>TOTAL</span>
                 <span>{formatCurrency(currentOrder.total)}</span>
               </div>
-              {(currentOrder as any).second_payment_method ? (
+              {(currentOrder as any).payments?.length ? (
+                          <ReceiptPayers order={currentOrder as any} />
+                        ) : (currentOrder as any).second_payment_method ? (
                 <>
                   <div className="text-center font-bold mt-1 mb-0.5 pt-0.5 border-t border-dashed border-black/30">
                     SPLIT BILL

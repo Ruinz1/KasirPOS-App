@@ -49,6 +49,43 @@ class StaffRoleController extends Controller
         ]);
     }
 
+    /**
+     * Akses milik user yang sedang login (halaman "Akses Saya").
+     * Semua role boleh melihat aksesnya sendiri.
+     */
+    public function mine(Request $request)
+    {
+        $user = $request->user();
+        $user->refreshPermissions();
+
+        if ($user->isOwner()) {
+            $source = 'owner';
+            $roleName = 'Owner (pemilik usaha)';
+        } elseif ($user->isAdmin()) {
+            $source = 'admin';
+            $roleName = 'Admin sistem';
+        } elseif ($user->store_role_id && ($role = StoreRole::find($user->store_role_id))) {
+            $source = 'store_role';
+            $roleName = $role->name;
+        } else {
+            $source = 'default';
+            $roleName = 'Akses bawaan karyawan';
+        }
+
+        $store = $user->store_id ? \App\Models\Store::find($user->store_id) : null;
+
+        return response()->json([
+            'role_name' => $roleName,
+            'role_source' => $source,
+            'role_description' => $source === 'store_role' ? ($role->description ?? null) : null,
+            'permissions' => $user->permissions,
+            'available_permissions' => PermissionCatalog::PERMISSIONS,
+            'positions' => $user->positions ?? [],
+            'store' => $store ? ['id' => $store->id, 'name' => $store->name, 'business_type_label' => $store->business_type_label] : null,
+            'owner_name' => $store?->owner?->name,
+        ]);
+    }
+
     public function store(Request $request)
     {
         $owner = $this->ownerOrFail($request);

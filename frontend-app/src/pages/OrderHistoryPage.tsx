@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { MainLayout } from "@/components/layout/MainLayout";
 import { EditedBadge, OrderEditHistoryDialog } from "@/components/OrderEditHistoryDialog";
+import { EntrySourceBadge } from "@/components/EntrySourceBadge";
 import {
     Select,
     SelectContent,
@@ -342,6 +343,7 @@ const OrderHistoryPage = () => {
                                                                 {order.status === "cancelled" ? "Dibatalkan" : "Selesai"}
                                                             </Badge>
                                                             <EditedBadge count={(order as any).edit_count} onClick={() => setHistoryOrderId(order.id)} />
+                                                            <EntrySourceBadge order={order as any} />
                                                             {order.order_type && (
                                                                 <Badge variant="outline" className="text-[10px]">
                                                                     {order.order_type === 'takeaway' ? 'Bungkus' : 'Makan Sini'}
@@ -416,7 +418,7 @@ const OrderHistoryPage = () => {
 
                                                     {/* Footer Info */}
                                                     <div className="flex justify-between items-center pt-3 border-t text-sm text-muted-foreground">
-                                                        <span>Kasir: {order.user.name}</span>
+                                                        <span>Kasir: {order.user?.name ?? '-'}</span>
                                                         <div className="flex items-center gap-4">
                                                             {order.status !== 'cancelled' && (
                                                                 <Button 

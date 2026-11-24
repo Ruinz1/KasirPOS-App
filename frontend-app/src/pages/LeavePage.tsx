@@ -644,7 +644,7 @@ export default function LeavePage() {
                                                     {canEdit && (
                                                         <TableCell>
                                                             <div>
-                                                                <p className="font-medium">{leave.user.name}</p>
+                                                                <p className="font-medium">{leave.user?.name ?? '-'}</p>
                                                                 <p className="text-xs text-muted-foreground capitalize">{leave.user.role}</p>
                                                             </div>
                                                         </TableCell>

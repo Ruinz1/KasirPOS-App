@@ -23,7 +23,7 @@ class OrderController extends Controller
      */
     public function index(Request $request)
     {
-        $query = Order::with(['user', 'items.menuItem', 'table']);
+        $query = Order::with(['user', 'items.menuItem', 'table', 'payments', 'parkingTickets']);
         
         // Remove default status filter so we can see all orders (including cancelled)
         // Frontend will handle the display coloring
@@ -47,6 +47,11 @@ class OrderController extends Controller
         }
 
         // Filter by date range
+        // Laporan: sumber bon (system / offline / manual)
+        if ($request->filled('entry_source')) {
+            $query->where('entry_source', $request->input('entry_source'));
+        }
+
         // Laporan: hanya bon yang pernah diedit
         if ($request->boolean('edited')) {
             $query->where('edit_count', '>', 0);
@@ -317,7 +322,39 @@ class OrderController extends Controller
             'customer_notes' => 'nullable|string|max:500',
             // Tagihan dari nomor Antrian Layanan (klinik / apotek)
             'queue_ticket_id' => 'nullable|integer',
+            // Bon offline (dibuat saat internet putus) — jam asli transaksi
+            'offline_queued_at' => 'nullable|date',
+            // Bon manual (dicatat di kertas saat sistem down, diinput belakangan)
+            'entry_source' => 'nullable|in:system,manual',
+            'occurred_at' => 'required_if:entry_source,manual|nullable|date',
+            'manual_reference' => 'nullable|string|max:50',
+            'manual_reason' => 'required_if:entry_source,manual|nullable|string|max:255',
+            // Parkir langsung dari kasir: kendaraan pelanggan ikut ditagih di bon ini
+            'parking' => 'nullable|array|max:30',
+            'parking.*.vehicle_type' => 'required|in:motor,mobil',
+            'parking.*.is_ojol' => 'nullable|boolean',
+            'parking.*.plate_number' => 'nullable|string|max:20',
         ]);
+
+        // Tentukan sumber bon & jam transaksi aslinya.
+        $entrySource = 'system';
+        $occurredAt = null;
+        if (($validated['entry_source'] ?? null) === 'manual') {
+            $entrySource = 'manual';
+            $occurredAt = \Carbon\Carbon::parse($validated['occurred_at'])->setTimezone(config('app.timezone'));
+            if ($occurredAt->gt(now()->addMinutes(5))) {
+                return response()->json(['message' => 'Jam transaksi manual tidak boleh di masa depan.'], 422);
+            }
+            if ($occurredAt->lt(now()->subDays(31)) && !$request->user()->isOwner()) {
+                return response()->json(['message' => 'Bon manual lebih dari 31 hari hanya bisa diinput owner.'], 422);
+            }
+        } elseif (!empty($validated['offline_queued_at'])) {
+            $entrySource = 'offline';
+            $occurredAt = \Carbon\Carbon::parse($validated['offline_queued_at'])->setTimezone(config('app.timezone'));
+            if ($occurredAt->gt(now())) {
+                $occurredAt = now();
+            }
+        }
         
         $storeId = null;
         if (isset($validated['store_id'])) {
@@ -348,7 +385,7 @@ class OrderController extends Controller
         DB::beginTransaction();
         try {
             // Calculate daily_number (reset every day)
-            $today = now()->startOfDay();
+            $today = ($occurredAt ?? now())->copy()->startOfDay();
             $dailyNumber = Order::where('store_id', $storeId)
                 ->whereDate('created_at', $today)
                 ->count() + 1;
@@ -390,7 +427,18 @@ class OrderController extends Controller
                 'delivery_distance_km' => $validated['delivery_distance_km'] ?? null,
                 'customer_address' => $validated['customer_address'] ?? null,
                 'customer_notes' => $validated['customer_notes'] ?? null,
+                'entry_source' => $entrySource,
+                'manual_reference' => $entrySource === 'manual' ? ($validated['manual_reference'] ?? null) : null,
+                'manual_reason' => $entrySource === 'manual' ? ($validated['manual_reason'] ?? null) : null,
             ]);
+
+            // Bon offline / manual: created_at = jam transaksi asli (laporan per hari
+            // tetap benar), entered_at = kapan bon masuk ke sistem.
+            if ($occurredAt) {
+                $order->created_at = $occurredAt;
+                $order->entered_at = now();
+                $order->save();
+            }
 
             // Hubungkan nomor antrian layanan dengan tagihan ini (satu tiket = satu tagihan)
             if (!empty($validated['queue_ticket_id'])) {
@@ -487,10 +535,20 @@ class OrderController extends Controller
                 $grandTotal = $gross + $taxAmount;
             }
 
+            // Parkir ikut ditagih di bon ini (tidak kena pajak, bukan penjualan).
+            // Ojol (Grab/Gojek) tercatat tapi gratis.
+            $parkingVehicles = ($store && $store->hasFeature('parking')) ? ($validated['parking'] ?? []) : [];
+            $parkingFee = 0;
+            foreach ($parkingVehicles as $vehicle) {
+                $parkingFee += !empty($vehicle['is_ojol']) ? 0 : $store->parkingFeeFor($vehicle['vehicle_type']);
+            }
+            $grandTotal += $parkingFee;
+
             $order->subtotal = $subtotal;
             $order->tax_percentage = $taxPercentage;
             $order->tax_amount = $taxAmount;
             $order->tax_inclusive = $taxInclusive;
+            $order->parking_fee = $parkingFee;
             $order->total = $grandTotal;
             $order->cogs = $cogs;
             // Pajak bukan pendapatan toko (titipan untuk negara), jadi laba dihitung
@@ -550,6 +608,14 @@ class OrderController extends Controller
                 }
             }
 
+            // Karcis parkir kendaraan pelanggan, ditautkan ke bon & meja
+            foreach ($parkingVehicles as $vehicle) {
+                \App\Models\ParkingTicket::issue($store, $request->user()->id, $vehicle + [
+                    'order_id' => $order->id,
+                    'table_id' => $order->table_id,
+                ]);
+            }
+
             // Handle member points
             if ($member) {
                 // Redeem points (deduct)
@@ -570,6 +636,20 @@ class OrderController extends Controller
 
             DB::commit();
 
+            if ($entrySource === 'manual') {
+                \App\Services\AuditLogger::log(
+                    $request,
+                    'order.input_manual',
+                    "Input bon manual #{$order->daily_number}" . ($order->manual_reference ? " (bon kertas {$order->manual_reference})" : '')
+                        . " jam asli " . $order->created_at->format('d/m/Y H:i') . " · alasan: {$order->manual_reason} · total Rp " . number_format((float) $order->total, 0, ',', '.'),
+                    'Order',
+                    $order->id,
+                    null,
+                    ['created_at' => $order->created_at->toDateTimeString(), 'entered_at' => optional($order->entered_at)->toDateTimeString(), 'total' => $order->total],
+                    $order->store_id,
+                );
+            }
+
             // Kirim template WA "poin_transaksi" bila member dapat poin ATAU menukar poin
             // (transaksi redeem-only tetap dikirimi supaya member tahu sisa poinnya).
             // Dikirim lewat queue job agar checkout kasir tidak menunggu API WhatsApp;
@@ -581,7 +661,7 @@ class OrderController extends Controller
                 SendOrderPointsWhatsAppJob::dispatch($order->id);
             }
 
-            $order->load(['items.menuItem', 'user', 'member']);
+            $order->load(['items.menuItem', 'user', 'member', 'parkingTickets', 'payments']);
             $data = $order->toArray();
             return response()->json($data, 201);
         } catch (\Exception $e) {
@@ -600,7 +680,7 @@ class OrderController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $order->load(['items.menuItem', 'user', 'store', 'table']);
+        $order->load(['items.menuItem', 'user', 'store', 'table', 'payments', 'parkingTickets']);
 
         return response()->json($order);
     }
@@ -638,6 +718,12 @@ class OrderController extends Controller
             'second_paid_amount' => 'nullable|numeric|min:0',
             'send_points_wa' => 'nullable|boolean',
         ]);
+
+        if ($order->payments()->exists()) {
+            return response()->json([
+                'message' => 'Bon ini sedang dibayar per orang. Lanjutkan lewat "Bayar per Orang" atau hapus dulu pembayaran per orangnya.',
+            ], 422);
+        }
 
         // Determine contexts
         $currentPaid = (float)($order->paid_amount ?? 0);
@@ -746,7 +832,7 @@ class OrderController extends Controller
             }
         }
 
-        $order->load(['items.menuItem', 'user', 'store', 'member']);
+        $order->load(['items.menuItem', 'user', 'store', 'member', 'payments', 'parkingTickets']);
         $data = $order->toArray();
         return response()->json($data);
     }
@@ -759,6 +845,14 @@ class OrderController extends Controller
         // Kasir can only update their own orders unless admin/owner
         if ($request->user()->isKasir() && $order->user_id !== $request->user()->id) {
             return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        // Item bon diganti total saat diedit, jadi pembagian per orang yang sudah
+        // tercatat akan tidak cocok lagi.
+        if ($order->payments()->exists()) {
+            return response()->json([
+                'message' => 'Bon ini sudah dibayar sebagian per orang. Hapus dulu pembayaran per orangnya sebelum mengedit menu.',
+            ], 422);
         }
 
         $validated = $request->validate([
@@ -869,6 +963,9 @@ class OrderController extends Controller
                 $grandTotal = $gross + $taxAmount;
             }
 
+            // Biaya parkir yang sudah tercatat tetap ditagih (tanpa pajak)
+            $grandTotal += (int) ($order->parking_fee ?? 0);
+
             $order->subtotal = $subtotal;
             $order->tax_amount = $taxAmount;
             $order->total = $grandTotal;
@@ -949,9 +1046,10 @@ class OrderController extends Controller
             // pesanan ditambah berkali-kali.
             //  - inclusive : kotor = total tagihan (harga menu sudah termasuk pajak)
             //  - exclusive : kotor = subtotal (pajak ditambahkan belakangan)
+            $parkingFee = (int) ($order->parking_fee ?? 0);
             $gross = $order->tax_inclusive
-                ? (float)$order->total
-                : (float)($order->subtotal ?: $order->total);
+                ? (float)$order->total - $parkingFee
+                : (float)($order->subtotal ?: ($order->total - $parkingFee));
             $cogs = $order->cogs;
             $addedItems = [];
             $batchSubtotal = 0;
@@ -1063,11 +1161,11 @@ class OrderController extends Controller
             $order->tax_amount = $taxAmount;
 
             if ($order->tax_inclusive) {
-                $order->total = $gross;
+                $order->total = $gross + $parkingFee;
                 $order->subtotal = $gross - $taxAmount;
             } else {
                 $order->subtotal = $gross;
-                $order->total = $gross + $taxAmount;
+                $order->total = $gross + $taxAmount + $parkingFee;
             }
 
             $order->profit = (float)$order->subtotal - $cogs;
@@ -1105,6 +1203,9 @@ class OrderController extends Controller
 
         if ($batch->payment_status === 'paid') {
             return response()->json(['message' => 'Tambahan ini sudah dibayar'], 422);
+        }
+        if ($batch->paid_via_split) {
+            return response()->json(['message' => 'Tambahan ini sedang dibayar per orang. Lanjutkan lewat "Bayar per Orang".'], 422);
         }
 
         // Tagihan batch adalah subtotal + pajak. Batch lama (sebelum fitur pajak)

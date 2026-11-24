@@ -23,6 +23,7 @@ export type FeatureKey =
   | 'product_stock'
   | 'expiry'
   | 'service_queue'
+  | 'inventory'
   | 'queue';
 
 export type Features = Record<FeatureKey, boolean>;
@@ -48,6 +49,7 @@ export const FEATURE_LABELS: Record<Exclude<FeatureKey, 'queue'>, { label: strin
   product_stock: { label: 'Produk & Stok', description: 'SKU, barcode, harga modal, stok masuk/keluar, kartu stok' },
   expiry: { label: 'Tanggal Kedaluwarsa', description: 'Catat & pantau tanggal kedaluwarsa produk' },
   service_queue: { label: 'Antrian Nomor (Pasien/Pelanggan)', description: 'Ambil nomor, panggil ke loket/poli dengan suara, layar TV & kiosk' },
+  inventory: { label: 'Inventori', description: 'Stok bahan / perlengkapan & inventaris peralatan, bisa impor dari Excel' },
 };
 
 /** Ikon (emoji) per jenis usaha — ringan, tanpa aset tambahan. */
@@ -62,7 +64,7 @@ export const BUSINESS_TYPE_ICON: Record<BusinessType, string> = {
 /** Fitur F&B penuh — dipakai sebelum data toko termuat agar data lama tidak "hilang". */
 const FNB_FEATURES: Features = {
   dine_in: true, tables: true, kitchen_queue: true, recipes: true, daily_shopping: true,
-  parking: true, delivery: true, members: true, product_stock: false, expiry: false, service_queue: false, queue: true,
+  parking: true, delivery: true, members: true, product_stock: false, expiry: false, service_queue: false, inventory: true, queue: true,
 };
 
 /** Jabatan yang disarankan per jenis usaha (form karyawan). */

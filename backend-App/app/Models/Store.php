@@ -30,6 +30,7 @@ class Store extends Model
                 'dine_in' => true, 'tables' => true, 'kitchen_queue' => true, 'recipes' => true,
                 'daily_shopping' => true, 'parking' => true, 'delivery' => true, 'members' => true,
                 'service_queue' => false, 'product_stock' => false, 'expiry' => false,
+                'inventory' => true,
             ],
         ],
         'retail' => [
@@ -41,6 +42,7 @@ class Store extends Model
                 'dine_in' => false, 'tables' => false, 'kitchen_queue' => false, 'recipes' => false,
                 'daily_shopping' => false, 'parking' => false, 'delivery' => true, 'members' => true,
                 'service_queue' => false, 'product_stock' => true, 'expiry' => false,
+                'inventory' => true,
             ],
         ],
         // Apotek & klinik satu jenis usaha: obat (stok, kedaluwarsa, resep) dan
@@ -54,6 +56,7 @@ class Store extends Model
                 'dine_in' => false, 'tables' => false, 'kitchen_queue' => false, 'recipes' => false,
                 'daily_shopping' => false, 'parking' => false, 'delivery' => true, 'members' => true,
                 'service_queue' => true, 'product_stock' => true, 'expiry' => true,
+                'inventory' => true,
             ],
         ],
         'jasa' => [
@@ -65,6 +68,7 @@ class Store extends Model
                 'dine_in' => false, 'tables' => false, 'kitchen_queue' => false, 'recipes' => false,
                 'daily_shopping' => false, 'parking' => false, 'delivery' => false, 'members' => true,
                 'service_queue' => true, 'product_stock' => false, 'expiry' => false,
+                'inventory' => true,
             ],
         ],
         'lainnya' => [
@@ -76,6 +80,7 @@ class Store extends Model
                 'dine_in' => false, 'tables' => false, 'kitchen_queue' => false, 'recipes' => false,
                 'daily_shopping' => false, 'parking' => false, 'delivery' => true, 'members' => true,
                 'service_queue' => false, 'product_stock' => true, 'expiry' => false,
+                'inventory' => true,
             ],
         ],
     ];
@@ -84,6 +89,7 @@ class Store extends Model
     public const FEATURE_KEYS = [
         'dine_in', 'tables', 'kitchen_queue', 'recipes', 'daily_shopping',
         'parking', 'delivery', 'members', 'product_stock', 'expiry', 'service_queue',
+        'inventory',
     ];
 
     protected $appends = ['features', 'business_type_label', 'item_label'];

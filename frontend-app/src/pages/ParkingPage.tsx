@@ -18,6 +18,11 @@ interface ParkingTicket {
   status: 'active' | 'checked_out';
   created_at: string;
   checked_out_at?: string | null;
+  is_ojol?: boolean;
+  plate_number?: string | null;
+  // Parkir yang diinput dari kasir: ikut ditagih di bon meja tsb
+  table?: { id: number; table_number: string } | null;
+  order?: { id: number; daily_number: number; customer_name?: string | null; payment_status: 'paid' | 'pending' } | null;
 }
 
 export default function ParkingPage() {
@@ -60,8 +65,8 @@ export default function ParkingPage() {
   });
 
   const createMutation = useMutation({
-    mutationFn: async (vehicle_type: 'motor' | 'mobil') => {
-      const res = await api.post('/parking-tickets', { vehicle_type });
+    mutationFn: async (kind: 'motor' | 'mobil' | 'ojol') => {
+      const res = await api.post('/parking-tickets', kind === 'ojol' ? { vehicle_type: 'motor', is_ojol: true } : { vehicle_type: kind });
       return res.data as ParkingTicket;
     },
     onSuccess: (ticket) => {
@@ -104,7 +109,7 @@ export default function ParkingPage() {
     <div className="p-8 max-w-5xl mx-auto space-y-8 animate-fade-in pb-24">
       <div>
         <h1 className="text-3xl font-display font-bold text-foreground">Parkir</h1>
-        <p className="text-muted-foreground mt-1">Cetak karcis parkir kendaraan masuk & proses kendaraan keluar</p>
+        <p className="text-muted-foreground mt-1">Cetak karcis parkir kendaraan masuk & proses kendaraan keluar. Parkir pelanggan makan bisa juga diinput langsung dari Kasir — biayanya ikut di bon.</p>
       </div>
 
       {/* Cetak Karcis Baru */}
@@ -116,7 +121,7 @@ export default function ParkingPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-3 gap-4">
             <Button
               type="button"
               className="h-24 flex-col gap-2 text-base"
@@ -136,6 +141,18 @@ export default function ParkingPage() {
             >
               <Car className="w-8 h-8" />
               Mobil
+            </Button>
+            <Button
+              type="button"
+              className="h-24 flex-col gap-1 text-base"
+              variant="outline"
+              disabled={createMutation.isPending}
+              onClick={() => createMutation.mutate('ojol')}
+              title="Ojol (Grab/Gojek) — tercatat, tidak bayar parkir"
+            >
+              <Bike className="w-8 h-8" />
+              Ojol
+              <span className="text-[11px] text-muted-foreground font-normal">gratis</span>
             </Button>
           </div>
         </CardContent>
@@ -160,8 +177,8 @@ export default function ParkingPage() {
           </Card>
           <Card className="stat-card">
             <CardContent className="p-4">
-              <p className="text-xs text-muted-foreground">Motor / Mobil</p>
-              <p className="text-2xl font-bold font-display">{stats.total_motor} / {stats.total_mobil}</p>
+              <p className="text-xs text-muted-foreground">Motor / Mobil{stats.total_ojol ? ' / Ojol' : ''}</p>
+              <p className="text-2xl font-bold font-display">{stats.total_motor - (stats.total_ojol || 0)} / {stats.total_mobil}{stats.total_ojol ? ` / ${stats.total_ojol}` : ''}</p>
             </CardContent>
           </Card>
           <Card className="stat-card">
@@ -196,12 +213,22 @@ export default function ParkingPage() {
                         {ticket.vehicle_type === 'motor' ? <Bike className="w-5 h-5" /> : <Car className="w-5 h-5" />}
                         <span className="font-bold font-mono text-lg">#{ticket.ticket_number}</span>
                       </div>
-                      <span className="text-xs uppercase font-medium text-muted-foreground">{ticket.vehicle_type}</span>
+                      <span className="text-xs uppercase font-medium text-muted-foreground">{ticket.is_ojol ? 'Ojol' : ticket.vehicle_type}</span>
                     </div>
+                    {ticket.plate_number && <div className="text-sm font-mono">{ticket.plate_number}</div>}
+                    {ticket.order && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        {ticket.table && <span className="px-2 py-0.5 rounded bg-primary text-primary-foreground font-bold">Meja {ticket.table.table_number}</span>}
+                        <span className="text-muted-foreground">Bon #{ticket.order.daily_number}{ticket.order.customer_name ? ` · ${ticket.order.customer_name}` : ''}</span>
+                        <span className={`px-1.5 py-0.5 rounded font-semibold ${ticket.order.payment_status === 'paid' ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning'}`}>
+                          {ticket.order.payment_status === 'paid' ? 'Lunas di kasir' : 'Belum bayar'}
+                        </span>
+                      </div>
+                    )}
                     <div className="text-xs text-muted-foreground">
                       Masuk: {new Date(ticket.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
                     </div>
-                    <div className="text-sm font-semibold">{formatCurrency(ticket.fee)}</div>
+                    <div className="text-sm font-semibold">{ticket.fee ? formatCurrency(ticket.fee) : 'Gratis'}{ticket.order ? ' · ditagih di bon' : ''}</div>
                     <Button
                       size="sm"
                       className="btn-primary mt-1"
@@ -243,7 +270,8 @@ export default function ParkingPage() {
                 {printMode === 'in' ? 'KARCIS PARKIR' : checkoutEnabled ? 'BUKTI KELUAR' : 'KARCIS PARKIR (LUNAS)'}
               </p>
               <p className="text-4xl font-black my-2 tracking-widest">#{printTicket.ticket_number}</p>
-              <p className="text-sm font-bold uppercase">{printTicket.vehicle_type}</p>
+              <p className="text-sm font-bold uppercase">{printTicket.is_ojol ? 'OJOL' : printTicket.vehicle_type}</p>
+              {printTicket.plate_number && <p className="text-xs font-mono">{printTicket.plate_number}</p>}
             </div>
 
             <div className="border-t border-dashed border-black my-2 pt-2 text-[11px] text-left space-y-1">

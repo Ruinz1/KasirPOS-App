@@ -1075,7 +1075,7 @@ const DailyShoppingPage = () => {
                                                         <div className="font-bold text-foreground">
                                                             Total: {formatCurrency(item.total_price)}
                                                         </div>
-                                                        <div>Oleh: {item.user.name}</div>
+                                                        <div>Oleh: {item.user?.name ?? '-'}</div>
                                                     </div>
                                                     {item.notes && (
                                                         <p className="text-sm text-muted-foreground mt-2 italic">

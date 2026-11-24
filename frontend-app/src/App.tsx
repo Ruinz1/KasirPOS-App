@@ -12,6 +12,7 @@ import { FeatureRoute } from "@/components/business/FeatureRoute";
 // Code splitting: setiap halaman jadi chunk terpisah, diunduh saat dibutuhkan
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const InventoryPage = lazy(() => import("./pages/InventoryPage"));
+const ModulesPage = lazy(() => import("./pages/ModulesPage"));
 const MenuPage = lazy(() => import("./pages/MenuPage"));
 const POSPage = lazy(() => import("./pages/POSPage"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage"));
@@ -39,6 +40,7 @@ const ProductsPage = lazy(() => import("./pages/ProductsPage"));
 const ServiceQueuePage = lazy(() => import("./pages/ServiceQueuePage"));
 const ServiceQueueDisplayPage = lazy(() => import("./pages/ServiceQueueDisplayPage"));
 const ServiceQueueKioskPage = lazy(() => import("./pages/ServiceQueueKioskPage"));
+const MyAccessPage = lazy(() => import("./pages/MyAccessPage"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const FoodOrderReceiptPage = lazy(() => import("./pages/FoodOrderReceiptPage"));
 const LoginPage = lazy(() => import("./pages/LoginPage"));
@@ -96,7 +98,8 @@ const App = () => (
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-              <Route path="/inventory" element={<ProtectedRoute><InventoryPage /></ProtectedRoute>} />
+              <Route path="/inventory" element={<ProtectedRoute><FeatureRoute features={["inventory"]}><InventoryPage /></FeatureRoute></ProtectedRoute>} />
+              <Route path="/modules" element={<ProtectedRoute><ModulesPage /></ProtectedRoute>} />
               <Route path="/menu" element={<ProtectedRoute><MenuPage /></ProtectedRoute>} />
               <Route path="/products" element={<ProtectedRoute><ProductsPage /></ProtectedRoute>} />
               <Route path="/pos" element={<ProtectedRoute><POSPage /></ProtectedRoute>} />
@@ -117,6 +120,7 @@ const App = () => (
               <Route path="/capital" element={<ProtectedRoute><CapitalPage /></ProtectedRoute>} />
               <Route path="/store" element={<ProtectedRoute><StorePage /></ProtectedRoute>} />
               <Route path="/outlets" element={<ProtectedRoute><OutletsPage /></ProtectedRoute>} />
+              <Route path="/my-access" element={<ProtectedRoute><MyAccessPage /></ProtectedRoute>} />
               <Route path="/staff-roles" element={<ProtectedRoute><StaffRolesPage /></ProtectedRoute>} />
               <Route path="/roles" element={<ProtectedRoute><RolesPage /></ProtectedRoute>} />
               <Route path="/users" element={<ProtectedRoute><UsersPage /></ProtectedRoute>} />

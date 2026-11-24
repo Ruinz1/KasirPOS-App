@@ -5,135 +5,20 @@ import api from '@/lib/api';
 import { ModeToggle } from '@/components/mode-toggle';
 import { ThemeToggle } from '@/components/theme-toggle';
 import {
-  LayoutDashboard,
-  Package,
-  Coffee,
-  ShoppingCart,
-  BarChart3,
-  Users,
-  DollarSign,
   LogOut,
-  Shield,
-  Store,
-  UserCog,
-  Building2,
-  ClipboardList,
-  History,
   ChevronLeft,
   ChevronRight,
-  ShoppingBag,
-  CalendarClock,
-  Table,
-  ChefHat,
-  GlassWater,
-  Clock,
-  Star,
-  Gift,
-  ScrollText,
+  ChevronDown,
   Menu as MenuIcon,
-  ParkingCircle,
-  FileText,
-  Boxes,
-  KeyRound,
-  Ticket
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { storageUrl } from '@/lib/utils';
 import { useState, useEffect } from 'react';
-import { FeatureKey, useBusiness, useStoreInfo } from '@/lib/business';
+import { useStoreInfo } from '@/lib/business';
 import { OutletSwitcher } from './OutletSwitcher';
-import { serviceQueueLabel } from '@/lib/serviceQueue';
-
-type MenuEntry = {
-  icon: any;
-  label: string;
-  path: string;
-  permission: string;
-  /** Modul jenis usaha yang wajib aktif agar menu tampil. */
-  features?: FeatureKey[];
-};
-
-const allMenuItems: MenuEntry[] = [
-  { icon: LayoutDashboard, label: 'Dashboard', path: '/', permission: 'view_dashboard' },
-  { icon: ShoppingCart, label: 'Kasir', path: '/pos', permission: 'manage_orders' },
-  { icon: FileText, label: 'Nota Pesanan', path: '/nota-pesanan', permission: 'manage_orders', features: ['kitchen_queue'] },
-  { icon: Table, label: 'Meja', path: '/tables', permission: 'manage_orders', features: ['tables'] },
-  { icon: ParkingCircle, label: 'Parkir', path: '/parking', permission: 'manage_orders', features: ['parking'] },
-  { icon: Ticket, label: 'Antrian Pasien', path: '/service-queue', permission: 'manage_orders', features: ['service_queue'] },
-  { icon: ClipboardList, label: 'Antrian', path: '/queue', permission: 'manage_orders', features: ['queue'] },
-  { icon: ChefHat, label: 'Antrian Makanan', path: '/queue/food', permission: 'manage_orders', features: ['queue', 'kitchen_queue'] },
-  { icon: GlassWater, label: 'Antrian Minuman', path: '/queue/drink', permission: 'manage_orders', features: ['queue', 'kitchen_queue'] },
-  { icon: History, label: 'Riwayat Pesanan', path: '/order-history', permission: 'manage_orders' },
-  { icon: Clock, label: 'Shift Kasir', path: '/cashier-shifts', permission: 'manage_orders' },
-  { icon: Star, label: 'Member', path: '/members', permission: 'manage_orders', features: ['members'] },
-  { icon: Gift, label: 'Reward Poin', path: '/point-rewards', permission: 'manage_orders', features: ['members'] },
-  { icon: Boxes, label: 'Produk & Stok', path: '/products', permission: 'view_menu' },
-  { icon: Coffee, label: 'Menu', path: '/menu', permission: 'view_menu', features: ['recipes'] },
-  { icon: Package, label: 'Inventori', path: '/inventory', permission: 'view_inventory' },
-  { icon: ShoppingBag, label: 'Belanja Harian', path: '/daily-shopping', permission: 'view_inventory', features: ['daily_shopping'] },
-  { icon: BarChart3, label: 'Laporan', path: '/reports', permission: 'view_reports' },
-  { icon: CalendarClock, label: 'Manajemen Cuti', path: '/leaves', permission: 'access_leaves' },
-  { icon: Users, label: 'Karyawan', path: '/employees', permission: 'manage_employees' },
-  { icon: KeyRound, label: 'Role & Akses', path: '/staff-roles', permission: 'owner_access' },
-  { icon: Building2, label: 'Outlet', path: '/outlets', permission: 'owner_access' },
-  { icon: UserCog, label: 'User Sistem', path: '/users', permission: 'manage_users_system' },
-  { icon: Building2, label: 'Manajemen Toko', path: '/stores-management', permission: 'manage_stores_system' },
-  { icon: DollarSign, label: 'Modal', path: '/capital', permission: 'manage_capital' },
-  { icon: Store, label: 'Toko', path: '/store', permission: 'owner_access' },
-  { icon: ScrollText, label: 'Audit Log', path: '/audit-logs', permission: 'audit_log_special' },
-  { icon: Shield, label: 'Role & Izin Sistem', path: '/roles', permission: 'manage_roles_fallback' },
-];
-
-function useVisibleMenuItems() {
-  const { user, hasPermission } = useAuth();
-  const { has, itemLabel, type } = useBusiness();
-
-  return allMenuItems
-    .filter(item => {
-      if (!user) return false;
-
-      // Modul jenis usaha (mis. Meja hanya untuk F&B)
-      if (item.features && !item.features.every(f => has(f))) return false;
-      // Usaha non-dapur dengan Antrian Nomor: antrian pesanan lama tidak perlu tampil
-      if (item.path === '/queue' && has('service_queue') && !has('kitchen_queue')) return false;
-
-      // Admin sistem
-      if (item.path === '/roles' || item.path === '/users' || item.path === '/stores-management') {
-        return user.role === 'admin';
-      }
-      // Khusus owner
-      if (item.path === '/store' || item.path === '/outlets' || item.path === '/staff-roles') {
-        return user.role === 'owner';
-      }
-      // Audit Log visible to admin & owner only
-      if (item.path === '/audit-logs') return user.role === 'admin' || user.role === 'owner';
-      // Special handling for Leaves (All users)
-      if (item.path === '/leaves') return true;
-      // Karyawan: kelola, atau sekadar lihat daftar (izin dari role usaha)
-      if (item.path === '/employees') {
-        return hasPermission('manage_employees') || hasPermission('view_employees');
-      }
-      // Produk & Stok: usaha non-F&B, atau F&B yang menyalakan modul Produk & Stok
-      if (item.path === '/products') {
-        if (!(has('product_stock') || !has('recipes'))) return false;
-        return hasPermission('view_menu') || hasPermission('manage_menu');
-      }
-      if (item.path === '/menu') {
-        return hasPermission('view_menu') || hasPermission('manage_menu');
-      }
-      // Member & Reward Poin visible to admin, owner, and karyawan with manage_orders
-      if (item.path === '/members' || item.path === '/point-rewards') {
-        return user.role === 'admin' || hasPermission('manage_orders');
-      }
-
-      return hasPermission(item.permission);
-    })
-    // Label mengikuti jenis usaha: "Produk", "Obat & Produk", "Layanan"
-    .map(item => item.path === '/products' ? { ...item, label: itemLabel === 'Menu' ? 'Produk & Stok' : itemLabel } : item)
-    .map(item => item.path === '/service-queue' ? { ...item, label: serviceQueueLabel(type) } : item);
-}
+import { useNavGroups } from './navConfig';
 
 interface SidebarInnerProps {
   collapsed?: boolean;
@@ -147,7 +32,23 @@ function SidebarInner({ collapsed = false, onNavigate }: SidebarInnerProps) {
   const { toast } = useToast();
   const { user } = useAuth();
   const storeData = useStoreInfo();
-  const menuItems = useVisibleMenuItems();
+  const navGroups = useNavGroups();
+  // Kelompok yang ditutup pengguna (diingat per perangkat)
+  const [closedGroups, setClosedGroups] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('sidebarClosedGroups') || '[]'); } catch { return []; }
+  });
+  const toggleGroup = (key: string) => {
+    setClosedGroups((prev) => {
+      const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
+      try { localStorage.setItem('sidebarClosedGroups', JSON.stringify(next)); } catch { /* abaikan */ }
+      return next;
+    });
+  };
+  const isItemActive = (item: { path: string }) => item.path === '/queue'
+    ? location.pathname === '/queue'
+    : item.path === '/'
+      ? location.pathname === '/'
+      : location.pathname === item.path || location.pathname.startsWith(item.path + '/');
 
   const storeName = storeData?.name || 'KedaiPOS';
   const storeLocation = storeData?.location || '';
@@ -213,42 +114,65 @@ function SidebarInner({ collapsed = false, onNavigate }: SidebarInnerProps) {
         </div>
       )}
 
-      {/* Navigation */}
-      <nav className="flex-1 p-3 space-y-1 overflow-y-auto scrollbar-hide">
-        {menuItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = item.path === '/queue'
-            ? location.pathname === '/queue'
-            : location.pathname === item.path || location.pathname.startsWith(item.path + '/');
+      {/* Navigation — dikelompokkan sesuai kegunaan */}
+      <nav className="flex-1 p-3 overflow-y-auto scrollbar-hide" aria-label="Menu utama">
+        {navGroups.map((group, gi) => {
+          const groupActive = group.items.some(isItemActive);
+          // Kelompok berisi satu menu (mis. Dashboard) tidak perlu judul
+          const showHeader = group.items.length > 1 || group.key === 'akun';
+          const isOpen = groupActive || !closedGroups.includes(group.key);
+          const GroupIcon = group.icon;
 
-          const LinkContent = (
-            <Link
-              to={item.path}
-              onClick={() => onNavigate?.()}
-              className={`flex items-center gap-3 px-3 py-3 rounded-lg transition-all group ${isActive
-                ? 'bg-primary text-primary-foreground'
-                : 'hover:bg-secondary text-muted-foreground hover:text-foreground'
-                } ${collapsed ? 'justify-center' : ''}`}
-            >
-              <Icon className={`w-5 h-5 flex-shrink-0 ${isActive ? '' : 'group-hover:text-foreground'}`} />
-              {!collapsed && <span className="font-medium truncate">{item.label}</span>}
-            </Link>
+          return (
+            <div key={group.key} className={gi > 0 ? (collapsed ? 'mt-2 pt-2 border-t border-border' : 'mt-3') : ''}>
+              {showHeader && !collapsed && (
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(group.key)}
+                  aria-expanded={isOpen}
+                  className="w-full flex items-center gap-2 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground"
+                  title={group.description}
+                >
+                  <GroupIcon className="w-3.5 h-3.5" />
+                  <span className="flex-1 text-left truncate">{group.label}</span>
+                  <span className="tabular-nums opacity-60">{group.items.length}</span>
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isOpen ? '' : '-rotate-90'}`} />
+                </button>
+              )}
+              {(isOpen || collapsed || !showHeader) && (
+                <div className="space-y-1">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = isItemActive(item);
+                    const LinkContent = (
+                      <Link
+                        to={item.path}
+                        onClick={() => onNavigate?.()}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all group ${isActive
+                          ? 'bg-primary text-primary-foreground'
+                          : 'hover:bg-secondary text-muted-foreground hover:text-foreground'
+                          } ${collapsed ? 'justify-center' : ''}`}
+                      >
+                        <Icon className={`w-5 h-5 flex-shrink-0 ${isActive ? '' : 'group-hover:text-foreground'}`} />
+                        {!collapsed && <span className="font-medium truncate">{item.label}</span>}
+                      </Link>
+                    );
+
+                    if (collapsed) {
+                      return (
+                        <Tooltip key={item.path} delayDuration={0}>
+                          <TooltipTrigger asChild>{LinkContent}</TooltipTrigger>
+                          <TooltipContent side="right">{group.label} · {item.label}</TooltipContent>
+                        </Tooltip>
+                      );
+                    }
+                    return <div key={item.path}>{LinkContent}</div>;
+                  })}
+                </div>
+              )}
+            </div>
           );
-
-          if (collapsed) {
-            return (
-              <Tooltip key={item.path} delayDuration={0}>
-                <TooltipTrigger asChild>
-                  {LinkContent}
-                </TooltipTrigger>
-                <TooltipContent side="right">
-                  {item.label}
-                </TooltipContent>
-              </Tooltip>
-            );
-          }
-
-          return <div key={item.path}>{LinkContent}</div>;
         })}
       </nav>
 

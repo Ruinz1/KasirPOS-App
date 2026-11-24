@@ -27,7 +27,7 @@ export default function OutletsPage() {
   const [params, setParams] = useSearchParams();
   const { data, isLoading } = useOutlets(isOwner());
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ name: '', location: '', business_type: '' as BusinessType | '', copy: true });
+  const [form, setForm] = useState({ name: '', location: '', business_type: '' as BusinessType | '', copy: true, copyMenu: true });
 
   useEffect(() => {
     if (params.get('new') === '1') {
@@ -43,10 +43,12 @@ export default function OutletsPage() {
       location: form.location || null,
       business_type: form.business_type,
       copy_settings_from: form.copy ? data?.active_store_id : null,
+      copy_menu_from: form.copyMenu ? data?.active_store_id : null,
     })).data,
     onSuccess: (res) => {
       saveUser(res.user);
-      toast.success(`Outlet "${res.outlet.name}" dibuka. Anda sekarang di outlet ini.`);
+      toast.success(`Outlet "${res.outlet.name}" dibuka. Anda sekarang di outlet ini.`
+        + (res.menu_copy ? ` ${res.menu_copy.copied} menu disalin.` : ''), { duration: 6000 });
       queryClient.clear();
       window.location.href = '/store';
     },
@@ -190,6 +192,18 @@ export default function OutletsPage() {
                   <p className="text-xs text-muted-foreground">Dari outlet aktif saat ini</p>
                 </div>
                 <Switch checked={form.copy} onCheckedChange={(v) => setForm({ ...form, copy: v })} />
+              </div>
+            )}
+            {data?.active_store_id && (
+              <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+                <div>
+                  <p className="text-sm font-medium">Salin semua menu</p>
+                  <p className="text-xs text-muted-foreground">
+                    Dari "{data.outlets.find((o) => o.id === data.active_store_id)?.name ?? 'outlet aktif'}" — resep, kategori, gambar & varian ikut, stok mulai dari 0.
+                    Bisa juga nanti lewat Menu → Salin dari Outlet.
+                  </p>
+                </div>
+                <Switch checked={form.copyMenu} onCheckedChange={(v) => setForm({ ...form, copyMenu: v })} />
               </div>
             )}
             <div className="flex justify-end gap-2 pt-2">

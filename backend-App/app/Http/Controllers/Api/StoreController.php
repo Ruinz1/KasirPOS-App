@@ -99,6 +99,57 @@ class StoreController extends Controller
     /**
      * Update store details
      */
+    /**
+     * Atur modul usaha outlet aktif (halaman Modul Usaha). Hanya owner.
+     * Body: { features: {key: bool}, queue_enabled?: bool, reset?: bool }
+     * Yang disimpan hanya modul yang berbeda dari bawaan jenis usaha, jadi
+     * "reset" = kembali ke rekomendasi jenis usaha.
+     */
+    public function updateModules(Request $request)
+    {
+        $user = $request->user();
+        abort_unless($user->isOwner(), 403, 'Hanya owner yang dapat mengatur modul usaha.');
+        abort_if($user->isAllStoresMode() || !$user->store_id, 422, 'Pilih salah satu outlet terlebih dahulu.');
+
+        $validated = $request->validate([
+            'features' => 'nullable|array',
+            'queue_enabled' => 'nullable|boolean',
+            'reset' => 'nullable|boolean',
+        ]);
+
+        $store = Store::findOrFail($user->store_id);
+        $config = $store->businessConfig();
+        $before = $store->features;
+
+        if ($request->boolean('reset')) {
+            $store->feature_overrides = null;
+            $store->queue_enabled = $config['queue_default'];
+        } else {
+            $overrides = [];
+            $wanted = array_merge($before, (array) ($validated['features'] ?? []));
+            foreach (Store::FEATURE_KEYS as $key) {
+                $on = filter_var($wanted[$key] ?? false, FILTER_VALIDATE_BOOLEAN);
+                if ($on !== (bool) ($config['features'][$key] ?? false)) {
+                    $overrides[$key] = $on;
+                }
+            }
+            $store->feature_overrides = $overrides ?: null;
+            if (array_key_exists('queue_enabled', $validated) && $validated['queue_enabled'] !== null) {
+                $store->queue_enabled = (bool) $validated['queue_enabled'];
+            }
+        }
+        $store->save();
+
+        $after = $store->fresh()->features;
+        $changed = collect($after)->filter(fn ($v, $k) => ($before[$k] ?? null) !== $v)
+            ->map(fn ($v, $k) => ($v ? '+' : '-') . $k)->values()->implode(', ');
+        if ($changed) {
+            \App\Services\AuditLogger::log($request, 'store.modul', "Ubah modul usaha: {$changed}", 'Store', $store->id, $before, $after, $store->id);
+        }
+
+        return response()->json($store->fresh());
+    }
+
     public function update(Request $request) {
         $user = $request->user();
          if (!$user->store_id) {
