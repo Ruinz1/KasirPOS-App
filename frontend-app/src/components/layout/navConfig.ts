@@ -3,7 +3,7 @@ import {
   Building2, ClipboardList, History, ShoppingBag, CalendarClock, Table, ChefHat, GlassWater, Clock, Star,
   Gift, ScrollText, ParkingCircle, FileText, Boxes, KeyRound, Ticket, BadgeCheck, Wallet, UsersRound,
   Settings, type LucideIcon,
-  LayoutGrid,
+  LayoutGrid, Receipt,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { FeatureKey, useBusiness } from '@/lib/business';
@@ -65,6 +65,7 @@ export const ALL_MENU_ITEMS: MenuEntry[] = [
   { icon: ShoppingBag, label: 'Belanja Harian', path: '/daily-shopping', group: 'produk', permission: 'view_inventory', features: ['daily_shopping'] },
 
   { icon: BarChart3, label: 'Laporan', path: '/reports', group: 'laporan', permission: 'view_reports' },
+  { icon: Receipt, label: 'Rekap Pajak', path: '/reports/tax', group: 'laporan', permission: 'view_reports' },
   { icon: DollarSign, label: 'Modal', path: '/capital', group: 'laporan', permission: 'manage_capital' },
   { icon: ScrollText, label: 'Audit Log', path: '/audit-logs', group: 'laporan', permission: 'owner_access' },
 

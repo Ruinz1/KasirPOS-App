@@ -615,7 +615,16 @@ export default function StorePage() {
                                             </p>
                                         </div>
                                     </div>
-                                    <Switch checked={taxEnabled} onCheckedChange={setTaxEnabled} />
+                                    <Switch
+                                        checked={taxEnabled}
+                                        onCheckedChange={(v) => {
+                                            setTaxEnabled(v);
+                                            // Patokan tarif pajak 10% (PB1 / PPN restoran)
+                                            if (v && !(parseFloat(formData.tax_percentage) > 0)) {
+                                                setFormData({ ...formData, tax_percentage: '10' });
+                                            }
+                                        }}
+                                    />
                                 </div>
 
                                 {taxEnabled && (

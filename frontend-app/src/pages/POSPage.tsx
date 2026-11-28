@@ -3346,23 +3346,13 @@ export default function POSPage() {
                       </div>
                       )}
                       {(() => {
+                        // Pajak dihitung sekali per NOTA (lihat ringkasan di bawah), bukan per menu.
                         const lineGross = (getDiscountedPrice(item.menuItem) + Number(item.variant_price || 0)) * item.quantity;
-                        // Pajak adalah TAMBAHAN di atas harga menu, jadi nilai akhir
-                        // tiap baris = harga menu + pajaknya.
-                        const lineWithTax = taxPercentage > 0
-                          ? lineGross + Math.round(lineGross * taxPercentage / 100)
-                          : lineGross;
                         return (
                           <div className="text-right">
                             <span className={`font-semibold ${item.is_bonus ? 'text-green-700' : ''}`}>
                               {item.is_bonus ? 'GRATIS' : formatCurrency(lineGross)}
                             </span>
-                            {/* Nilai setelah pajak, supaya kasir langsung tahu tagihan baris ini */}
-                            {!item.is_bonus && taxPercentage > 0 && (
-                              <span className="block text-[10px] text-amber-600 font-semibold leading-tight">
-                                {formatCurrency(lineWithTax)} <span className="font-normal opacity-80">+pajak</span>
-                              </span>
-                            )}
                             {/* HPP per baris: modal item ini (HPP satuan x jumlah) */}
                             {Number(item.menuItem.cogs) > 0 && (
                               <span className="block text-[10px] text-warning leading-tight">
@@ -3424,7 +3414,7 @@ export default function POSPage() {
                     <span className="font-semibold">{formatCurrency(cartTax)}</span>
                   </div>
                   <p className="text-[10px] text-muted-foreground mb-1 leading-tight">
-                    Pajak ditambahkan di atas harga menu
+                    {taxInclusive ? 'Sudah termasuk dalam harga menu' : 'Dihitung sekali dari total nota, di atas harga menu'}
                   </p>
                 </>
               )}

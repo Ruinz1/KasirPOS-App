@@ -13,6 +13,7 @@ import { FeatureRoute } from "@/components/business/FeatureRoute";
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const InventoryPage = lazy(() => import("./pages/InventoryPage"));
 const ModulesPage = lazy(() => import("./pages/ModulesPage"));
+const TaxReportPage = lazy(() => import("./pages/TaxReportPage"));
 const MenuPage = lazy(() => import("./pages/MenuPage"));
 const POSPage = lazy(() => import("./pages/POSPage"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage"));
@@ -115,6 +116,7 @@ const App = () => (
               <Route path="/daily-shopping" element={<ProtectedRoute><FeatureRoute features={["daily_shopping"]}><DailyShoppingPage /></FeatureRoute></ProtectedRoute>} />
               <Route path="/cashier-shifts" element={<ProtectedRoute><CashierShiftPage /></ProtectedRoute>} />
               <Route path="/reports" element={<ProtectedRoute><ReportsPage /></ProtectedRoute>} />
+              <Route path="/reports/tax" element={<ProtectedRoute><TaxReportPage /></ProtectedRoute>} />
               <Route path="/leaves" element={<ProtectedRoute><LeavePage /></ProtectedRoute>} />
               <Route path="/employees" element={<ProtectedRoute><EmployeesPage /></ProtectedRoute>} />
               <Route path="/capital" element={<ProtectedRoute><CapitalPage /></ProtectedRoute>} />

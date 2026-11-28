@@ -44,8 +44,9 @@ function SidebarInner({ collapsed = false, onNavigate }: SidebarInnerProps) {
       return next;
     });
   };
-  const isItemActive = (item: { path: string }) => item.path === '/queue'
-    ? location.pathname === '/queue'
+  // Menu yang punya sub-halaman sendiri di sidebar (Antrian, Laporan) hanya aktif di path persisnya
+  const isItemActive = (item: { path: string }) => item.path === '/queue' || item.path === '/reports'
+    ? location.pathname === item.path
     : item.path === '/'
       ? location.pathname === '/'
       : location.pathname === item.path || location.pathname.startsWith(item.path + '/');

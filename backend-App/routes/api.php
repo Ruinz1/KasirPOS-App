@@ -134,6 +134,8 @@ Route::middleware(['auth:sanctum'])->group(function () {
     // Order routes (all authenticated users can create, kasir sees own, admin/owner sees all)
     Route::get('/orders', [OrderController::class, 'index']);
     Route::post('/orders', [OrderController::class, 'store']);
+    // Rekap pajak per nota (harian / mingguan / bulanan)
+    Route::get('/reports/tax', [\App\Http\Controllers\Api\TaxReportController::class, 'index']);
     Route::get('/orders/{order}', [OrderController::class, 'show']);
     Route::get('/orders/{order}/edits', [OrderController::class, 'edits']);
     Route::get('/orders/{order}/wa-points-status', [OrderController::class, 'waPointsStatus']);
