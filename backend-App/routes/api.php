@@ -222,6 +222,9 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::get('/cashier-shifts/summary', [CashierShiftController::class, 'summary']);
     Route::post('/cashier-shifts/open', [CashierShiftController::class, 'open']);
     Route::put('/cashier-shifts/{id}/close', [CashierShiftController::class, 'close']);
+    Route::post('/cashier-shifts/{id}/expenses', [CashierShiftController::class, 'storeExpense']);
+    Route::delete('/cashier-shifts/{id}/expenses/{expenseId}', [CashierShiftController::class, 'destroyExpense']);
+    Route::put('/cashier-shifts-settings', [CashierShiftController::class, 'settings']);
     Route::get('/cashier-shifts/{id}', [CashierShiftController::class, 'show']);
     Route::put('/cashier-shifts/{id}', [CashierShiftController::class, 'update']);
     Route::delete('/cashier-shifts/{id}', [CashierShiftController::class, 'destroy']);

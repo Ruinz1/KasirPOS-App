@@ -49,7 +49,6 @@ export const ALL_MENU_ITEMS: MenuEntry[] = [
   { icon: Table, label: 'Meja', path: '/tables', group: 'kasir', permission: 'manage_orders', features: ['tables'] },
   { icon: ParkingCircle, label: 'Parkir', path: '/parking', group: 'kasir', permission: 'manage_orders', features: ['parking'] },
   { icon: History, label: 'Riwayat Pesanan', path: '/order-history', group: 'kasir', permission: 'manage_orders' },
-  { icon: Clock, label: 'Shift Kasir', path: '/cashier-shifts', group: 'kasir', permission: 'manage_orders' },
 
   { icon: Ticket, label: 'Antrian Pasien', path: '/service-queue', group: 'antrian', permission: 'manage_orders', features: ['service_queue'] },
   { icon: ClipboardList, label: 'Antrian Pesanan', path: '/queue', group: 'antrian', permission: 'manage_orders', features: ['queue'] },

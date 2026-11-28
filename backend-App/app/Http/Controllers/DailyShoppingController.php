@@ -52,7 +52,22 @@ class DailyShoppingController extends Controller
                 'items.*.inventory_item_id' => 'nullable|exists:inventory_items,id',
                 'user_id' => 'nullable|exists:users,id', // Allow selecting purchaser
                 'receipt_image' => 'nullable|string', // Base64 image
+                // Dibayar pakai uang laci kasir (shift yang sedang terbuka)
+                'paid_from_cash' => 'nullable|boolean',
             ]);
+
+            $cashShift = null;
+            if ($request->boolean('paid_from_cash')) {
+                $cashShift = \App\Models\CashierShift::activeFor($user);
+                if (!$cashShift) {
+                    return response()->json(['message' => 'Belanja pakai uang kasir butuh shift kasir yang terbuka. Buka shift di halaman Kasir dulu.'], 422);
+                }
+                $sum = collect($validated['items'])->sum(fn ($i) => $i['quantity'] * $i['price_per_unit']);
+                $inDrawer = $cashShift->calculateShiftData()['expected_cash'];
+                if ($sum > $inDrawer) {
+                    return response()->json(['message' => 'Uang di laci (seharusnya Rp ' . number_format($inDrawer, 0, ',', '.') . ') tidak cukup untuk belanja ini.'], 422);
+                }
+            }
 
             $buyerId = $request->filled('user_id') ? $request->user_id : $user->id;
             
@@ -63,7 +78,7 @@ class DailyShoppingController extends Controller
 
             $createdItems = [];
             
-            DB::transaction(function () use ($validated, $buyerId, $storeId, &$createdItems, $imagePath) {
+            DB::transaction(function () use ($validated, $buyerId, $storeId, &$createdItems, $imagePath, $cashShift) {
                 foreach ($validated['items'] as $itemData) {
                     $totalPrice = $itemData['quantity'] * $itemData['price_per_unit'];
                     
@@ -77,9 +92,13 @@ class DailyShoppingController extends Controller
                         'price_per_unit' => $itemData['price_per_unit'],
                         'total_price' => $totalPrice,
                         'status' => 'baru',
-                        'notes' => $itemData['notes'] ?? null,
+                        'notes' => $cashShift
+                            ? trim('Dibayar dari uang kasir (' . ($cashShift->shift_label ?: 'shift') . ' ' . $cashShift->opened_at->format('d/m') . ')' . (!empty($itemData['notes']) ? ' — ' . $itemData['notes'] : ''))
+                            : ($itemData['notes'] ?? null),
                         'shopping_date' => $validated['shopping_date'],
                         'image_path' => $imagePath,
+                        'cashier_shift_id' => $cashShift?->id,
+                        'paid_from_cash' => (bool) $cashShift,
                     ]);
                     
                     $createdItems[] = $shoppingItem;

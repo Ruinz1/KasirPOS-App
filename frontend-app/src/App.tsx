@@ -31,7 +31,6 @@ const DailyShoppingPage = lazy(() => import("./pages/DailyShoppingPage"));
 const LeavePage = lazy(() => import("./pages/LeavePage"));
 const TablesPage = lazy(() => import("./pages/TablesPage"));
 const ParkingPage = lazy(() => import("./pages/ParkingPage"));
-const CashierShiftPage = lazy(() => import("./pages/CashierShiftPage"));
 const MembersPage = lazy(() => import("./pages/MembersPage"));
 const PointRewardsPage = lazy(() => import("./pages/PointRewardsPage"));
 const AuditLogPage = lazy(() => import("./pages/AuditLogPage"));
@@ -114,7 +113,8 @@ const App = () => (
               <Route path="/service-queue/kiosk" element={<ProtectedRoute><FeatureRoute features={["service_queue"]}><ServiceQueueKioskPage /></FeatureRoute></ProtectedRoute>} />
               <Route path="/order-history" element={<ProtectedRoute><OrderHistoryPage /></ProtectedRoute>} />
               <Route path="/daily-shopping" element={<ProtectedRoute><FeatureRoute features={["daily_shopping"]}><DailyShoppingPage /></FeatureRoute></ProtectedRoute>} />
-              <Route path="/cashier-shifts" element={<ProtectedRoute><CashierShiftPage /></ProtectedRoute>} />
+              {/* Shift kasir kini ada di halaman Kasir — alamat lama diarahkan ke Riwayat Shift */}
+              <Route path="/cashier-shifts" element={<Navigate to="/pos?shift=riwayat" replace />} />
               <Route path="/reports" element={<ProtectedRoute><ReportsPage /></ProtectedRoute>} />
               <Route path="/reports/tax" element={<ProtectedRoute><TaxReportPage /></ProtectedRoute>} />
               <Route path="/leaves" element={<ProtectedRoute><LeavePage /></ProtectedRoute>} />

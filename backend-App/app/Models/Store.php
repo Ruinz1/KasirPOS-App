@@ -98,6 +98,10 @@ class Store extends Model
         'name',
         'business_type',
         'feature_overrides',
+        'shift_schedule',
+        'require_shift',
+        'shift_open_start',
+        'shift_open_end',
         'location',
         'owner_id',
         'image',
@@ -127,6 +131,8 @@ class Store extends Model
         'parking_fee_mobil' => 'integer',
         'queue_enabled' => 'boolean',
         'parking_checkout_enabled' => 'boolean',
+        'shift_schedule' => 'array',
+        'require_shift' => 'boolean',
         'daily_target' => 'integer',
         'tax_enabled' => 'boolean',
         'tax_percentage' => 'float',
@@ -168,6 +174,98 @@ class Store extends Model
         }
         $features['queue'] = (bool) ($this->queue_enabled ?? true);
         return $features;
+    }
+
+    /** Jadwal shift bawaan bila owner belum mengatur (contoh: 11:00 & 16:00). */
+    public const DEFAULT_SHIFT_SCHEDULE = [
+        ['name' => 'Shift 1', 'start' => '11:00'],
+        ['name' => 'Shift 2', 'start' => '16:00'],
+    ];
+
+    /** @return array<int, array{name:string,start:string}> diurutkan per jam mulai */
+    public function shiftSchedule(): array
+    {
+        $rows = collect($this->shift_schedule ?: self::DEFAULT_SHIFT_SCHEDULE)
+            ->filter(fn ($r) => !empty($r['start']) && preg_match('/^\d{2}:\d{2}$/', $r['start']))
+            ->sortBy('start')->values()->all();
+        return $rows ?: self::DEFAULT_SHIFT_SCHEDULE;
+    }
+
+    /**
+     * Shift terjadwal yang berlaku pada jam tertentu, plus jam pergantian berikutnya.
+     * @return array{current: array, next: ?array, next_at: ?\Carbon\Carbon}
+     */
+    public function shiftSlotAt(\Carbon\Carbon $at): array
+    {
+        $schedule = $this->shiftSchedule();
+        $time = $at->format('H:i');
+        $currentIdx = null;
+        foreach ($schedule as $i => $slot) {
+            if ($slot['start'] <= $time) {
+                $currentIdx = $i;
+            }
+        }
+        // Sebelum shift pertama dimulai: dianggap shift pertama (buka lebih awal)
+        $currentIdx ??= 0;
+        $next = $schedule[$currentIdx + 1] ?? null;
+        $nextAt = $next ? $at->copy()->setTimeFromTimeString($next['start']) : null;
+        if ($next && $nextAt->lte($at)) {
+            $nextAt = null;
+        }
+        return ['current' => $schedule[$currentIdx], 'next' => $next, 'next_at' => $nextAt];
+    }
+
+    /**
+     * Shift yang dibuka berikutnya hari ini, BERURUTAN: shift pertama hari itu
+     * selalu shift pertama di jadwal (walau baru dibuka jam 4 sore), lalu
+     * shift ke-2, dst.
+     * @return array{name:string,start:?string,index:int}
+     */
+    public function nextShiftSlotToday(): array
+    {
+        $schedule = $this->shiftSchedule();
+        $openedToday = CashierShift::withoutGlobalScopes()
+            ->where('store_id', $this->id)
+            ->whereDate('opened_at', now()->toDateString())
+            ->count();
+        if (isset($schedule[$openedToday])) {
+            return $schedule[$openedToday] + ['index' => $openedToday];
+        }
+        return ['name' => 'Shift ' . ($openedToday + 1), 'start' => null, 'index' => $openedToday];
+    }
+
+    /** Jam kasir boleh membuka shift PERTAMA hari ini (default 08:00–11:30). */
+    public function shiftOpenWindow(): array
+    {
+        $ok = fn ($v) => is_string($v) && preg_match('/^\d{2}:\d{2}$/', $v);
+        return [
+            'start' => $ok($this->shift_open_start) ? $this->shift_open_start : '08:00',
+            'end' => $ok($this->shift_open_end) ? $this->shift_open_end : '11:30',
+        ];
+    }
+
+    /**
+     * Boleh user ini membuka shift sekarang? Owner/admin bebas kapan pun.
+     * Kasir: shift pertama hari ini hanya di jam buka; shift berikutnya
+     * (serah terima) boleh kapan pun.
+     * @return array{allowed:bool,message:?string}
+     */
+    public function canOpenShift(User $user, ?\Carbon\Carbon $at = null): array
+    {
+        $at ??= now();
+        if ($user->isAdmin() || $user->isOwner() || $this->nextShiftSlotToday()['index'] > 0) {
+            return ['allowed' => true, 'message' => null];
+        }
+        $w = $this->shiftOpenWindow();
+        $time = $at->format('H:i');
+        if ($time >= $w['start'] && $time <= $w['end']) {
+            return ['allowed' => true, 'message' => null];
+        }
+        return [
+            'allowed' => false,
+            'message' => "Shift pertama hari ini hanya bisa dibuka kasir jam {$w['start']}–{$w['end']}. "
+                . ($time < $w['start'] ? 'Tunggu sampai jam ' . $w['start'] . ', atau minta owner membukakan shift.' : 'Sudah lewat jam buka — minta owner membukakan shift.'),
+        ];
     }
 
     public function hasFeature(string $feature): bool

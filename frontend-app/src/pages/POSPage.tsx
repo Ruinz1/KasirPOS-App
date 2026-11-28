@@ -10,6 +10,10 @@ import { getPosProfile, daysToExpiry } from '@/lib/posProfile';
 import { EditQueueOrderDialog } from '@/components/EditQueueOrderDialog';
 import { EditedBadge, OrderEditHistoryDialog } from '@/components/OrderEditHistoryDialog';
 import { EntrySourceBadge } from '@/components/EntrySourceBadge';
+import { useShift } from '@/lib/shift';
+import { ShiftOpenGate } from '@/components/shift/ShiftOpenGate';
+import { ShiftPanel, type ShiftTab } from '@/components/shift/ShiftPanel';
+import { ShiftChip, ShiftChangeoverBanner } from '@/components/shift/ShiftBanner';
 import { ParkingPicker } from '@/components/pos/ParkingPicker';
 import { OrderParkingDialog } from '@/components/pos/OrderParkingDialog';
 import { SplitPerItemDialog } from '@/components/pos/SplitPerItemDialog';
@@ -241,6 +245,11 @@ export default function POSPage() {
 
 
   const location = useLocation();
+  // Shift kasir terpadu di halaman Kasir (wajib dibuka sebelum transaksi)
+  const shiftQ = useShift(!isAdmin());
+  const shiftStatus = shiftQ.data;
+  const [shiftPanel, setShiftPanel] = useState<ShiftTab | null>(() =>
+    new URLSearchParams(window.location.search).get('shift') === 'riwayat' ? 'riwayat' : null);
   const [editingOrderId, setEditingOrderId] = useState<number | null>(null);
   const [addToOrderId, setAddToOrderId] = useState<number | null>(null);
   const [receiptMode, setReceiptMode] = useState<'customer' | 'kitchen'>('customer');
@@ -1353,6 +1362,7 @@ export default function POSPage() {
       }
     } catch (error: any) {
       console.error('Checkout failed:', error);
+      if (error.response?.data?.code === 'shift_required') shiftQ.refresh();
       toast.error(error.response?.data?.error || error.response?.data?.message || 'Transaksi gagal');
     }
   };
@@ -1651,8 +1661,26 @@ export default function POSPage() {
     );
   }
 
+  // Belum buka shift: tampilkan layar Buka Shift (kasir wajib buka shift dulu)
+  if (!isAdmin() && shiftStatus?.require_shift && !shiftStatus.shift && !manualMode) {
+    return (
+      <MainLayout>
+        <ShiftOpenGate status={shiftStatus} onOpened={() => shiftQ.refresh()} />
+        <ShiftPanel open={shiftPanel !== null} onOpenChange={(o) => !o && setShiftPanel(null)} status={shiftStatus}
+          tab={shiftPanel ?? 'riwayat'} onChanged={() => shiftQ.refresh()} />
+      </MainLayout>
+    );
+  }
+
   return (
     <MainLayout>
+      {/* Peringatan ganti shift (tetap bisa melayani) */}
+      {shiftStatus?.shift && (
+        <ShiftChangeoverBanner status={shiftStatus} activeOrders={pendingOrders.length} onHandover={() => setShiftPanel('ringkasan')} />
+      )}
+      <ShiftPanel open={shiftPanel !== null} onOpenChange={(o) => !o && setShiftPanel(null)} status={shiftStatus}
+        tab={shiftPanel ?? 'ringkasan'} onChanged={() => shiftQ.refresh()} activeOrders={pendingOrders.length} />
+
       {/* Mode input bon manual */}
       {manualMode && (
         <div className="flex flex-wrap items-center gap-2 px-4 py-2 bg-violet-600 text-white text-sm">
@@ -2668,6 +2696,7 @@ export default function POSPage() {
                 </div>
               </div>
               <div className="flex items-center gap-3">
+                {shiftStatus?.shift && <ShiftChip status={shiftStatus} onClick={() => setShiftPanel('ringkasan')} />}
                 <button
                   className={`relative p-2 rounded-full transition-colors ${manualMode ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300' : 'hover:bg-secondary text-muted-foreground'}`}
                   onClick={() => {

@@ -19,6 +19,7 @@ import { compressImageToWebp, storageUrl } from '@/lib/utils';
 
 const MySwal = withReactContent(Swal);
 import { MainLayout } from "@/components/layout/MainLayout";
+import { useShift } from "@/lib/shift";
 import { StatCardsSkeleton, TableSkeleton } from "@/components/skeletons";
 import {
     ShoppingCart,
@@ -114,6 +115,10 @@ const DailyShoppingPage = () => {
     
     // Receipt Image state (Base64 WEBP)
     const [receiptImage, setReceiptImage] = useState<string | null>(null);
+    // Sumber uang: laci kasir (shift aktif) atau uang owner/pribadi
+    const { data: shiftStatus } = useShift();
+    const activeShift = shiftStatus?.shift ?? null;
+    const [paidFromCash, setPaidFromCash] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const fetchInventory = async () => {
@@ -337,8 +342,12 @@ const DailyShoppingPage = () => {
             if (receiptImage) {
                 payload.receipt_image = receiptImage;
             }
+            if (paidFromCash && activeShift) {
+                payload.paid_from_cash = true;
+            }
 
             await api.post("/daily-shopping", payload);
+            setPaidFromCash(false);
 
             setIsDialogOpen(false);
 
@@ -364,12 +373,12 @@ const DailyShoppingPage = () => {
             fetchItems();
             fetchStatistics();
             fetchMonthlyRecap();
-        } catch (error) {
+        } catch (error: any) {
             console.error("Error adding items:", error);
             MySwal.fire({
                 icon: 'error',
                 title: 'Gagal',
-                text: 'Terjadi kesalahan saat menyimpan data.',
+                text: error?.response?.data?.message || 'Terjadi kesalahan saat menyimpan data.',
             });
         }
     };
@@ -786,6 +795,27 @@ const DailyShoppingPage = () => {
                                         </Table>
                                     </div >
 
+                                    {/* Sumber uang belanja */}
+                                    <div className="flex flex-col gap-2 p-4 border rounded-lg">
+                                        <Label>Dibayar pakai uang apa?</Label>
+                                        <div className="grid sm:grid-cols-2 gap-2">
+                                            <button type="button" onClick={() => setPaidFromCash(false)}
+                                                className={`text-left rounded-lg border-2 p-3 ${!paidFromCash ? 'border-primary bg-primary/5' : 'border-border'}`}>
+                                                <p className="text-sm font-medium">Uang owner / pribadi</p>
+                                                <p className="text-xs text-muted-foreground">Tidak mengurangi uang di laci kasir.</p>
+                                            </button>
+                                            <button type="button" disabled={!activeShift} onClick={() => setPaidFromCash(true)}
+                                                className={`text-left rounded-lg border-2 p-3 disabled:opacity-50 ${paidFromCash ? 'border-primary bg-primary/5' : 'border-border'}`}>
+                                                <p className="text-sm font-medium">Uang laci kasir hari ini</p>
+                                                <p className="text-xs text-muted-foreground">
+                                                    {activeShift
+                                                        ? `Diambil dari laci ${activeShift.shift_label || 'shift'} yang sedang buka — mengurangi uang seharusnya di laci saat tutup shift.`
+                                                        : 'Buka shift di halaman Kasir dulu untuk memakai uang laci.'}
+                                                </p>
+                                            </button>
+                                        </div>
+                                    </div>
+
                                     {/* Upload Struk (Batch) */}
                                     <div className="flex flex-col gap-2 p-4 border rounded-lg bg-slate-50">
                                         <Label>Upload Struk Belanja (Opsional - Berlaku untuk semua item di atas)</Label>
@@ -1076,6 +1106,9 @@ const DailyShoppingPage = () => {
                                                             Total: {formatCurrency(item.total_price)}
                                                         </div>
                                                         <div>Oleh: {item.user?.name ?? '-'}</div>
+                                                        {(item as any).paid_from_cash && (
+                                                            <Badge variant="outline" className="border-amber-500/50 text-amber-700 dark:text-amber-300">Uang laci kasir</Badge>
+                                                        )}
                                                     </div>
                                                     {item.notes && (
                                                         <p className="text-sm text-muted-foreground mt-2 italic">

@@ -22,6 +22,7 @@ class OrderPayment extends Model
         'items_subtotal',
         'extra_amount',
         'user_id',
+        'cashier_shift_id',
     ];
 
     protected $casts = [

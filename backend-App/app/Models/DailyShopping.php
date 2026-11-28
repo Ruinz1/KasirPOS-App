@@ -25,10 +25,12 @@ class DailyShopping extends Model
         'shopping_date',
         'image_path',
         'cashier_shift_id',
+        'paid_from_cash',
     ];
 
     protected $casts = [
         'shopping_date' => 'date',
+        'paid_from_cash' => 'boolean',
         'quantity' => 'decimal:2',
         'price_per_unit' => 'decimal:2',
         'total_price' => 'decimal:2',

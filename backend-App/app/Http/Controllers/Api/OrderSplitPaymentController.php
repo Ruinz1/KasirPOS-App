@@ -55,6 +55,8 @@ class OrderSplitPaymentController extends Controller
             'send_points_wa' => 'nullable|boolean',
         ]);
 
+        $shift = \App\Support\ShiftGuard::require($request->user(), $order->store_id);
+
         DB::beginTransaction();
         try {
             /** @var Order $order */
@@ -132,6 +134,7 @@ class OrderSplitPaymentController extends Controller
                     'items_subtotal' => $itemsSubtotal,
                     'extra_amount' => $amount - $itemsSubtotal,
                     'user_id' => $request->user()->id,
+                    'cashier_shift_id' => $shift?->id,
                 ]);
 
                 $remainingAmount -= $amount;
@@ -144,6 +147,7 @@ class OrderSplitPaymentController extends Controller
 
             $completed = collect($remainingQty)->sum() === 0;
             if ($completed) {
+                $order->paid_shift_id = $shift?->id;
                 $this->finalize($order);
             }
 

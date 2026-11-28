@@ -4,6 +4,8 @@ import { useAuth } from '@/hooks/useAuth';
 import api from '@/lib/api';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { AdminDashboard } from '@/components/dashboard/AdminDashboard';
+import { CashierDashboard, ShiftStatusCard, StaffDashboard, TodayShiftsCard } from '@/components/dashboard/RoleDashboards';
+import { useShift } from '@/lib/shift';
 import { formatCurrency, formatNumber } from '@/utils/calculations';
 import { useThemeColor } from '@/hooks/use-theme-color';
 import { StatCardsSkeleton } from '@/components/skeletons';
@@ -154,12 +156,31 @@ interface DashboardData {
  * owner & karyawan melihat dashboard outlet seperti sebelumnya.
  */
 export default function Dashboard() {
+  const { isAdmin, isOwner, hasPermission } = useAuth();
+  if (isAdmin()) return <AdminDashboard />;
+  // Owner & yang punya akses laporan: dashboard bisnis (omzet, laba, stok, shift)
+  if (isOwner() || hasPermission('view_reports')) return <StoreDashboard />;
+  // Kasir: shift, laci & transaksinya sendiri
+  if (hasPermission('manage_orders')) return <CashierDashboard />;
+  // Karyawan lain (dapur, gudang, dll.): pintasan sesuai akses
+  return <StaffDashboard />;
+}
+
+/** Status shift & laci untuk owner di dashboard bisnis. */
+function OwnerShiftSection() {
   const { isAdmin } = useAuth();
-  return isAdmin() ? <AdminDashboard /> : <StoreDashboard />;
+  const { data, isLoading } = useShift(!isAdmin());
+  if (isAdmin()) return null;
+  return (
+    <div className="grid lg:grid-cols-2 gap-4">
+      <ShiftStatusCard status={data} loading={isLoading} ownerView={!data?.shift} />
+      <TodayShiftsCard />
+    </div>
+  );
 }
 
 function StoreDashboard() {
-  const { user, isKaryawan, canEdit, isAdmin } = useAuth();
+  const { user, isKaryawan, canEdit, isAdmin, hasPermission } = useAuth();
   const themeColor = useThemeColor();
 
   const [heatmapDays, setHeatmapDays] = useState<'7' | '14' | '30'>('7');
@@ -363,8 +384,8 @@ function StoreDashboard() {
     );
   }
 
-  // Kasir Dashboard
-  if (isKaryawan()) {
+  // (lama) Kasir tanpa akses laporan kini memakai CashierDashboard
+  if (isKaryawan() && !hasPermission('view_reports')) {
     return (
       <MainLayout>
         <div className="p-8">
@@ -479,6 +500,8 @@ function StoreDashboard() {
 
         {stats && (
           <div className="space-y-8">
+            {/* Shift kasir & isi laci saat ini */}
+            <OwnerShiftSection />
 
             {/* Top Stats Row */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">

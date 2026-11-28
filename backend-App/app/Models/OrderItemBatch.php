@@ -22,6 +22,7 @@ class OrderItemBatch extends Model
         'paid_amount',
         'change_amount',
         'paid_at',
+        'paid_shift_id',
         'queue_status',
         'drink_queue_status',
         'queue_completed_at',

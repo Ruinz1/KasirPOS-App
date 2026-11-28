@@ -31,6 +31,9 @@ class CashierShift extends Model
         'notes_close',
         'adjustments',
         'status',
+        'ledger',
+        'shift_label',
+        'cash_taken',
     ];
 
     protected $casts = [
@@ -46,6 +49,8 @@ class CashierShift extends Model
         'discrepancy' => 'decimal:2',
         'total_revenue' => 'decimal:2',
         'adjustments' => 'array',
+        'ledger' => 'boolean',
+        'cash_taken' => 'decimal:2',
     ];
 
     /**
@@ -84,7 +89,7 @@ class CashierShift extends Model
      * Calculate shift data from orders made during this shift period.
      * This considers orders by the same user, same store, between opened_at and now/closed_at.
      */
-    public function calculateShiftData(): array
+    private function legacyShiftData(): array
     {
         $endTime = $this->closed_at ?? now();
 
@@ -155,18 +160,17 @@ class CashierShift extends Model
             + $batches->where('payment_status', 'pending')->sum($batchBilled);
 
         // Daily Shopping (belanja) expenses associated with this shift
-        $shoppingExpenses = DailyShopping::where('cashier_shift_id', $this->id)
-            ->orWhere(function ($query) use ($endTime) {
-                $query->whereNull('cashier_shift_id')
-                    ->where('store_id', $this->store_id)
-                    ->where('user_id', $this->user_id)
-                    ->where('created_at', '>=', $this->opened_at)
-                    ->where('created_at', '<=', $endTime);
-            })
+        // Hanya belanja yang dibayar pakai uang laci kasir (dulu semua belanja
+        // yang dicatat kasir selama shift ikut memotong laci).
+        $shoppingExpenses = (float) DailyShopping::withoutGlobalScopes()
+            ->where('cashier_shift_id', $this->id)
+            ->where('paid_from_cash', true)
             ->sum('total_price');
 
-        // Expected cash = opening + cash received - change given - shopping expenses
-        $expectedCash = $this->opening_cash + $cashSales - $cashChange - $shoppingExpenses;
+        // Kas seharusnya = modal + penjualan tunai (sudah bersih) - belanja dari laci.
+        // Kembalian TIDAK dikurangi lagi: penjualan tunai di atas sudah nilai tagihan,
+        // bukan uang yang diserahkan pelanggan (dulu kembalian terpotong dua kali).
+        $expectedCash = (float) $this->opening_cash + $cashSales - $shoppingExpenses;
 
         return [
             'total_transactions' => $totalTransactions,
@@ -179,5 +183,123 @@ class CashierShift extends Model
             'shopping_expenses' => $shoppingExpenses,
             'expected_cash' => $expectedCash,
         ];
+    }
+    /**
+     * Rekap uang shift. Shift baru (ledger) dihitung dari uang yang benar-benar
+     * MASUK ke laci selama shift ini — termasuk pelunasan "Bayar Nanti" dari
+     * shift sebelumnya — bukan dari nota yang dibuat di rentang waktunya.
+     */
+    public function calculateShiftData(): array
+    {
+        return $this->ledger ? $this->ledgerShiftData() : $this->legacyShiftData();
+    }
+
+    private function ledgerShiftData(): array
+    {
+        $salesBy = ['cash' => 0.0, 'qris' => 0.0, 'card' => 0.0];
+        $change = 0.0;
+        $add = function (string $method, float $amount) use (&$salesBy) {
+            if (isset($salesBy[$method])) {
+                $salesBy[$method] += $amount;
+            }
+        };
+
+        // 1) Nota yang dilunasi di shift ini (bukan bayar per orang)
+        $paidOrders = Order::withoutGlobalScopes()
+            ->where('paid_shift_id', $this->id)
+            ->where('status', '!=', 'cancelled')
+            ->where('payment_status', 'paid')
+            ->whereDoesntHave('payments')
+            ->get();
+        $batchBilled = OrderItemBatch::whereIn('order_id', $paidOrders->pluck('id'))
+            ->where('paid_via_split', false)
+            ->get()
+            ->groupBy('order_id')
+            ->map(fn ($rows) => $rows->sum(fn ($b) => (float) ($b->total ?: $b->subtotal)));
+        foreach ($paidOrders as $order) {
+            $base = (float) $order->total - (float) ($batchBilled[$order->id] ?? 0);
+            foreach ($order->paymentBreakdown($base) as $method => $amount) {
+                $add($method, $amount);
+            }
+            if (in_array('cash', [$order->payment_method, $order->second_payment_method], true)) {
+                $change += (float) $order->change_amount;
+            }
+        }
+
+        // 2) Bayar per orang yang diterima di shift ini
+        $payments = OrderPayment::where('cashier_shift_id', $this->id)
+            ->whereHas('order', fn ($q) => $q->withoutGlobalScopes()->where('status', '!=', 'cancelled'))
+            ->get();
+        foreach ($payments as $p) {
+            $add($p->method, (float) $p->amount);
+            $change += (float) $p->change_amount;
+        }
+
+        // 3) Pesanan tambahan yang dibayar terpisah di shift ini
+        $batches = OrderItemBatch::where('paid_shift_id', $this->id)
+            ->where('payment_status', 'paid')
+            ->where('paid_via_split', false)
+            ->whereHas('order', fn ($q) => $q->withoutGlobalScopes()->where('status', '!=', 'cancelled'))
+            ->get();
+        foreach ($batches as $b) {
+            $add((string) $b->payment_method, (float) ($b->total ?: $b->subtotal));
+            if ($b->payment_method === 'cash') {
+                $change += (float) $b->change_amount;
+            }
+        }
+
+        // Nota yang dibuat di shift ini
+        $created = Order::withoutGlobalScopes()
+            ->where('cashier_shift_id', $this->id)
+            ->where('status', '!=', 'cancelled')
+            ->with('payments')
+            ->get();
+        $paylater = $created->where('payment_status', 'pending')
+            ->sum(fn ($o) => max(0, (float) $o->total - (float) $o->payments->sum('amount')));
+
+        // Belanja yang dibayar pakai uang laci kasir di shift ini
+        $shopping = (float) DailyShopping::withoutGlobalScopes()
+            ->where('cashier_shift_id', $this->id)
+            ->where('paid_from_cash', true)
+            ->sum('total_price');
+
+        $received = $salesBy['cash'] + $salesBy['qris'] + $salesBy['card'];
+
+        return [
+            'total_transactions' => $created->count(),
+            'paid_transactions' => $paidOrders->count() + $payments->pluck('order_id')->unique()->count() + $batches->count(),
+            'total_revenue' => $received,
+            'cash_sales' => $salesBy['cash'],
+            // Informasi saja: nilai penjualan tunai di atas sudah bersih (tanpa kembalian)
+            'cash_change' => $change,
+            'qris_sales' => $salesBy['qris'],
+            'card_sales' => $salesBy['card'],
+            'paylater_sales' => $paylater,
+            'shopping_expenses' => $shopping,
+            // Uang tunai yang seharusnya ada di laci
+            'expected_cash' => (float) $this->opening_cash + $salesBy['cash'] - $shopping,
+        ];
+    }
+
+    /** Shift yang sedang terbuka milik user ini di outlet aktifnya. */
+    public static function activeFor(User $user): ?self
+    {
+        return static::withoutGlobalScopes()
+            ->where('user_id', $user->id)
+            ->where('status', 'open')
+            ->when($user->store_id, fn ($q) => $q->where('store_id', $user->store_id))
+            ->latest('opened_at')
+            ->first();
+    }
+
+    /** Shift yang sedang terbuka di sebuah outlet (siapa pun kasirnya). */
+    public static function openInStore(?int $storeId): ?self
+    {
+        if (!$storeId) {
+            return null;
+        }
+        return static::withoutGlobalScopes()->with('user:id,name')
+            ->where('store_id', $storeId)->where('status', 'open')
+            ->latest('opened_at')->first();
     }
 }

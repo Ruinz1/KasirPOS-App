@@ -365,6 +365,10 @@ class OrderController extends Controller
              $storeId = $request->user()->store_id;
         }
 
+        // Shift kasir: bon offline/manual tidak diwajibkan (dibuat di luar jam laci),
+        // tapi tetap ditempelkan ke shift yang terbuka bila ada.
+        $shift = \App\Support\ShiftGuard::require($request->user(), $storeId, $entrySource === 'system');
+
         // Tarif pajak toko di-snapshot ke pesanan supaya nota lama tetap benar
         // walau tarif diubah setelah transaksi.
         $store = $storeId ? Store::find($storeId) : null;
@@ -402,6 +406,8 @@ class OrderController extends Controller
 
             $order = Order::create([
                 'user_id' => $request->user()->id,
+                'cashier_shift_id' => $shift?->id,
+                'paid_shift_id' => ($validated['payment_status'] ?? null) === 'paid' ? $shift?->id : null,
                 'customer_name' => $validated['customer_name'],
                 'member_id' => $validated['member_id'] ?? null,
                 'points_redeemed' => $pointsRedeemed > 0 ? $pointsRedeemed : null,
@@ -725,6 +731,11 @@ class OrderController extends Controller
             ], 422);
         }
 
+        // Uang pelunasan masuk ke laci shift yang sedang melayani (bukan shift pembuat nota)
+        $payShift = $validated['payment_status'] === 'paid'
+            ? \App\Support\ShiftGuard::require($request->user(), $order->store_id)
+            : null;
+
         // Determine contexts
         $currentPaid = (float)($order->paid_amount ?? 0);
         $incomingAmount = (float)($validated['paid_amount'] ?? 0);
@@ -787,6 +798,7 @@ class OrderController extends Controller
         if ($validated['payment_status'] === 'paid') {
             if ($totalPaidAfter >= $totalBill) {
                 $order->payment_status = 'paid';
+                $order->paid_shift_id = $payShift?->id ?? $order->paid_shift_id;
                 $order->change_amount = $totalPaidAfter - $totalBill;
             } else {
                 $order->payment_status = 'pending';
@@ -1220,6 +1232,7 @@ class OrderController extends Controller
             return response()->json(['message' => 'Uang yang dibayar kurang dari tagihan tambahan'], 422);
         }
 
+        $batch->paid_shift_id = \App\Support\ShiftGuard::require($request->user(), $order->store_id)?->id;
         $batch->payment_method = $validated['payment_method'];
         $batch->payment_status = 'paid';
         $batch->paid_amount = $paid;
