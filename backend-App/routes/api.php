@@ -36,6 +36,9 @@ use App\Http\Controllers\Api\AuditLogController;
 // Public routes
 Route::post('/login', [AuthController::class, 'login']);
 
+// File lampiran chat: link bertanda tangan (bisa dipakai langsung di <img>)
+Route::get('/chat-files/{message}', [\App\Http\Controllers\ChatController::class, 'file'])->name('chat.file');
+
 // Protected routes
 Route::middleware(['auth:sanctum'])->group(function () {
     // Auth routes
@@ -227,6 +230,16 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::put('/cashier-shifts-settings', [CashierShiftController::class, 'settings']);
     Route::post('/cashier-shifts/request-open', [CashierShiftController::class, 'requestOpen']);
     Route::post('/cashier-shifts/grant-open', [CashierShiftController::class, 'grantOpen']);
+    // Chat internal toko
+    Route::get('/chat/conversations', [\App\Http\Controllers\ChatController::class, 'conversations']);
+    Route::get('/chat/contacts', [\App\Http\Controllers\ChatController::class, 'contacts']);
+    Route::post('/chat/direct', [\App\Http\Controllers\ChatController::class, 'direct']);
+    Route::get('/chat/conversations/{id}/messages', [\App\Http\Controllers\ChatController::class, 'messages']);
+    Route::post('/chat/conversations/{id}/messages', [\App\Http\Controllers\ChatController::class, 'send'])->middleware('throttle:60,1');
+    Route::post('/chat/conversations/{id}/read', [\App\Http\Controllers\ChatController::class, 'markRead']);
+    Route::delete('/chat/messages/{id}', [\App\Http\Controllers\ChatController::class, 'destroyMessage']);
+    Route::get('/chat/admin/users', [\App\Http\Controllers\ChatController::class, 'adminUsers']);
+    Route::delete('/chat/admin/users/{userId}/messages', [\App\Http\Controllers\ChatController::class, 'adminPurgeUser']);
     Route::get('/notifications', [\App\Http\Controllers\AppNotificationController::class, 'index']);
     Route::post('/notifications/read-all', [\App\Http\Controllers\AppNotificationController::class, 'readAll']);
     Route::post('/notifications/{id}/read', [\App\Http\Controllers\AppNotificationController::class, 'read']);

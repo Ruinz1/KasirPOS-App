@@ -1,5 +1,6 @@
 import { ReactNode } from 'react';
 import { Sidebar, MobileTopBar } from './Sidebar';
+import { ChatWidget } from '@/components/chat/ChatWidget';
 
 interface MainLayoutProps {
   children: ReactNode;
@@ -19,6 +20,8 @@ export function MainLayout({ children }: MainLayoutProps) {
           {children}
         </main>
       </div>
+      {/* Chat toko: bubble melayang di semua halaman */}
+      <ChatWidget />
     </div>
   );
 }
