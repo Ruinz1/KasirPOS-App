@@ -43,6 +43,9 @@ return [
         'api_key' => env('WHATSAPP_API_KEY'),
         'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
 
+        // Template WA (APPROVED di Meta) untuk notifikasi owner: {{1}} outlet, {{2}} judul, {{3}} isi
+        'owner_alert_template' => env('WHATSAPP_OWNER_ALERT_TEMPLATE'),
+
         'meta' => [
             'graph_url' => env('WHATSAPP_META_GRAPH_URL', 'https://graph.facebook.com/v21.0'),
             'access_token' => env('WHATSAPP_META_ACCESS_TOKEN'),

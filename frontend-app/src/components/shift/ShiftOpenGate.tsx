@@ -21,6 +21,21 @@ export function ShiftOpenGate({ status, onOpened }: { status: ShiftStatus; onOpe
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [closingOther, setClosingOther] = useState(false);
+  const [reason, setReason] = useState('');
+  const [requesting, setRequesting] = useState(false);
+
+  const requestOpen = async () => {
+    setRequesting(true);
+    try {
+      const { data } = await api.post('/cashier-shifts/request-open', { reason: reason || null });
+      toast.success(data.message, { description: 'Tombol Buka Shift aktif otomatis setelah owner mengizinkan.' });
+      onOpened();
+    } catch (e: any) {
+      toast.error(e.response?.data?.message || 'Gagal mengirim permintaan');
+    } finally {
+      setRequesting(false);
+    }
+  };
 
   useEffect(() => {
     if (status.suggested_opening_cash !== null && cash === '') setCash(String(status.suggested_opening_cash));
@@ -126,6 +141,23 @@ export function ShiftOpenGate({ status, onOpened }: { status: ShiftStatus; onOpe
               <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />{status.can_open.message}
               </div>
+            )}
+            {status.can_open && !status.can_open.allowed && (
+              status.open_request ? (
+                <div className="rounded-lg border bg-secondary/40 p-3 text-sm flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                  Permintaan izin terkirim {fmtTime(status.open_request.requested_at)} — menunggu owner mengizinkan.
+                  Halaman ini otomatis terbuka setelah diizinkan.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <Input placeholder="Alasan (mis. kasir pagi berhalangan)" value={reason} onChange={(e) => setReason(e.target.value)} />
+                  <Button variant="outline" className="w-full" onClick={requestOpen} disabled={requesting}>
+                    {requesting && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}Minta Izin Owner Buka Shift
+                  </Button>
+                  <p className="text-xs text-muted-foreground">Owner menerima notifikasi (dan WA bila diatur), lalu bisa mengizinkan Anda buka shift selama 30 menit.</p>
+                </div>
+              )
             )}
             <Button className="w-full h-11 text-base" onClick={open} disabled={saving || (status.can_open && !status.can_open.allowed)}>
               {saving && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}Buka {label || 'Shift'} & Mulai Melayani

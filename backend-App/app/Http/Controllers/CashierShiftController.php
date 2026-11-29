@@ -6,7 +6,10 @@ use App\Models\CashierShift;
 use App\Models\Order;
 use App\Models\DailyShopping;
 use App\Models\Store;
+use App\Models\AppNotification;
+use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\OwnerNotifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -84,6 +87,10 @@ class CashierShiftController extends Controller
             // Jam buka shift pertama untuk kasir (owner bebas kapan pun)
             'open_window' => $store ? $store->shiftOpenWindow() : null,
             'can_open' => $store ? $store->canOpenShift($user, $now) : ['allowed' => true, 'message' => null],
+            'open_request' => $store ? $this->pendingOpenRequest($user, $store) : null,
+            'notify_settings' => $store && ($user->isOwner() || $user->hasPermission('manage_store'))
+                ? ['owner_whatsapp' => $store->owner_whatsapp, 'shift_alert_threshold' => (float) ($store->shift_alert_threshold ?? 10000), 'wa_ready' => (bool) config('services.whatsapp.owner_alert_template')]
+                : null,
             'store_open_shift' => null,
             'suggested_opening_cash' => null,
             'last_closed_shift' => null,
@@ -347,6 +354,8 @@ class CashierShiftController extends Controller
                 $shift->store_id,
             );
 
+            $this->alertDiscrepancy($shift->fresh()->load('user'), (float) $discrepancy, $user);
+
             return response()->json([
                 'message' => 'Shift berhasil ditutup',
                 'shift' => $shift->fresh()->load('user'),
@@ -433,6 +442,104 @@ class CashierShiftController extends Controller
         ]);
     }
 
+    /** Selisih kas di atas batas -> notifikasi (lonceng + WA) ke owner. */
+    private function alertDiscrepancy(CashierShift $shift, float $discrepancy, User $closer): void
+    {
+        $store = Store::find($shift->store_id);
+        if (!$store) {
+            return;
+        }
+        $threshold = (float) ($store->shift_alert_threshold ?? 10000);
+        if (abs($discrepancy) < max(1, $threshold)) {
+            return;
+        }
+        $rp = fn ($v) => 'Rp ' . number_format(abs((float) $v), 0, ',', '.');
+        $kind = $discrepancy < 0 ? 'KURANG' : 'LEBIH';
+        $label = $shift->shift_label ?: 'Shift';
+        $body = "{$label} {$shift->user?->name} ditutup " . $shift->closed_at?->format('H:i')
+            . ": kas {$kind} {$rp($discrepancy)} (dihitung {$rp($shift->closing_cash)}, seharusnya {$rp($shift->expected_cash)})."
+            . ($shift->notes_close ? " Catatan: {$shift->notes_close}" : ' Tanpa catatan.');
+        OwnerNotifier::notify($store, 'shift_discrepancy', "Selisih kas {$label}: {$kind} {$rp($discrepancy)}", $body, [
+            'shift_id' => $shift->id,
+            'discrepancy' => $discrepancy,
+        ], true, $closer->isOwner() ? $closer->id : null);
+    }
+
+    /** Permintaan buka shift yang masih menunggu (dalam 30 menit terakhir). */
+    private function pendingOpenRequest(User $user, Store $store): ?array
+    {
+        $req = AppNotification::where('type', 'shift_open_request')
+            ->where('store_id', $store->id)
+            ->where('created_at', '>=', now()->subMinutes(30))
+            ->whereJsonContains('data->requester_id', $user->id)
+            ->latest('id')->first();
+        return $req ? ['requested_at' => $req->created_at, 'granted' => $store->hasShiftOpenGrant($user)] : null;
+    }
+
+    /**
+     * Kasir di luar jam buka: minta owner mengizinkan buka shift.
+     * Dibatasi 1 permintaan per 10 menit.
+     */
+    public function requestOpen(Request $request)
+    {
+        $user = Auth::user();
+        $store = $user->store_id ? Store::find($user->store_id) : null;
+        abort_unless($store, 422, 'Pilih outlet terlebih dahulu.');
+
+        $can = $store->canOpenShift($user);
+        if ($can['allowed']) {
+            return response()->json(['message' => 'Anda sudah bisa membuka shift sekarang.'], 422);
+        }
+        $recent = AppNotification::where('type', 'shift_open_request')->where('store_id', $store->id)
+            ->where('created_at', '>=', now()->subMinutes(10))
+            ->whereJsonContains('data->requester_id', $user->id)->exists();
+        if ($recent) {
+            return response()->json(['message' => 'Permintaan sudah dikirim. Tunggu owner merespons (bisa kirim ulang setelah 10 menit).'], 429);
+        }
+
+        $reason = trim((string) $request->input('reason', ''));
+        $w = $store->shiftOpenWindow();
+        $sent = OwnerNotifier::notify($store, 'shift_open_request', "{$user->name} minta izin buka shift",
+            "{$user->name} ingin membuka shift jam " . now()->format('H:i') . " (di luar jam buka {$w['start']}–{$w['end']})."
+                . ($reason !== '' ? " Alasan: {$reason}" : ''),
+            ['requester_id' => $user->id, 'requester_name' => $user->name]);
+
+        if (!$sent) {
+            return response()->json(['message' => 'Tidak ada owner/pengelola outlet yang bisa menerima permintaan.'], 422);
+        }
+        return response()->json(['message' => 'Permintaan terkirim ke owner.']);
+    }
+
+    /** Owner/pengelola: izinkan kasir membuka shift di luar jam buka (berlaku 30 menit). */
+    public function grantOpen(Request $request)
+    {
+        $user = Auth::user();
+        abort_unless($user->isOwner() || $user->hasPermission('manage_store'), 403);
+        $v = $request->validate(['user_id' => 'required|integer']);
+
+        $cashier = User::withoutGlobalScopes()->findOrFail($v['user_id']);
+        $store = $cashier->store_id ? Store::find($cashier->store_id) : null;
+        $allowedStores = $user->isOwner() ? $user->accessibleStoreIds() : [(int) $user->store_id];
+        abort_unless($store && in_array((int) $store->id, $allowedStores, true), 403);
+
+        $until = now()->addMinutes(30);
+        OwnerNotifier::notifyUser($cashier, $store->id, 'shift_open_granted', 'Owner mengizinkan Anda buka shift',
+            "{$user->name} mengizinkan Anda membuka shift sampai jam " . $until->format('H:i') . '. Buka shift di halaman Kasir.',
+            ['until' => $until->toIso8601String(), 'granted_by' => $user->id]);
+
+        // Tandai permintaan sudah ditangani untuk semua penerima
+        AppNotification::where('type', 'shift_open_request')->where('store_id', $store->id)
+            ->whereJsonContains('data->requester_id', $cashier->id)
+            ->where('created_at', '>=', now()->subHours(2))
+            ->get()->each(function (AppNotification $n) use ($user) {
+                $n->update(['read_at' => $n->read_at ?? now(), 'data' => array_merge($n->data ?? [], ['granted' => true, 'granted_by_name' => $user->name])]);
+            });
+
+        AuditLogger::log($request, 'shift.izin_buka', "Izinkan {$cashier->name} buka shift di luar jam buka (sampai " . $until->format('H:i') . ')', 'User', $cashier->id, null, null, $store->id);
+
+        return response()->json(['message' => "{$cashier->name} diizinkan membuka shift sampai " . $until->format('H:i') . '.', 'until' => $until]);
+    }
+
     /** Owner: atur jadwal shift & kewajiban buka shift. */
     public function settings(Request $request)
     {
@@ -447,6 +554,8 @@ class CashierShiftController extends Controller
             'require_shift' => 'nullable|boolean',
             'shift_open_start' => ['nullable', 'regex:/^\d{2}:\d{2}$/'],
             'shift_open_end' => ['nullable', 'regex:/^\d{2}:\d{2}$/'],
+            'owner_whatsapp' => ['nullable', 'string', 'max:30', 'regex:/^[0-9+ \-]{8,30}$/'],
+            'shift_alert_threshold' => 'nullable|numeric|min:0',
         ]);
 
         $store = Store::findOrFail($user->store_id);
@@ -460,6 +569,12 @@ class CashierShiftController extends Controller
             if (!empty($v[$col])) {
                 $store->{$col} = $v[$col];
             }
+        }
+        if (array_key_exists('owner_whatsapp', $v)) {
+            $store->owner_whatsapp = $v['owner_whatsapp'] ?: null;
+        }
+        if (isset($v['shift_alert_threshold'])) {
+            $store->shift_alert_threshold = $v['shift_alert_threshold'];
         }
         $w = $store->shiftOpenWindow();
         if ($w['end'] < $w['start']) {

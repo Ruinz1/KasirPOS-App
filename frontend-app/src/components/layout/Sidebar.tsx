@@ -18,6 +18,7 @@ import { storageUrl } from '@/lib/utils';
 import { useState, useEffect } from 'react';
 import { useStoreInfo } from '@/lib/business';
 import { OutletSwitcher } from './OutletSwitcher';
+import { NotificationBell } from './NotificationBell';
 import { useNavGroups } from './navConfig';
 
 interface SidebarInnerProps {
@@ -109,6 +110,7 @@ function SidebarInner({ collapsed = false, onNavigate }: SidebarInnerProps) {
             </div>
           ) : null}
           <div className={`flex items-center gap-1 ${collapsed ? 'flex-col' : ''}`}>
+            <NotificationBell />
             <ThemeToggle />
             <ModeToggle />
           </div>
@@ -265,6 +267,7 @@ export function MobileTopBar() {
         />
         <h1 className="font-display font-bold text-base truncate" title={storeName}>{storeName}</h1>
       </div>
+      <NotificationBell className="ml-auto" />
     </header>
   );
 }

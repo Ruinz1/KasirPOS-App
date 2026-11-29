@@ -64,6 +64,10 @@ export interface ShiftStatus {
   /** Jam kasir boleh membuka shift pertama hari ini (owner bebas). */
   open_window: { start: string; end: string } | null;
   can_open: { allowed: boolean; message: string | null };
+  /** Permintaan izin buka shift ke owner (30 menit terakhir). */
+  open_request: null | { requested_at: string; granted: boolean };
+  /** Hanya untuk owner / pengelola toko. */
+  notify_settings: null | { owner_whatsapp: string | null; shift_alert_threshold: number; wa_ready: boolean };
   changeover: null | {
     due: boolean;
     reason: 'schedule' | 'stale';

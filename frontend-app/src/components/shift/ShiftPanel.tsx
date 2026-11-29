@@ -112,7 +112,7 @@ export function ShiftPanel({
           {tab === 'riwayat' && <ShiftHistory canManage={canManage} onChanged={onChanged} />}
 
           {tab === 'jadwal' && canManage && status && (
-            <ShiftSettings schedule={status.schedule} requireShift={status.require_shift} openWindow={status.open_window} onSaved={onChanged} />
+            <ShiftSettings schedule={status.schedule} requireShift={status.require_shift} openWindow={status.open_window} notify={status.notify_settings} onSaved={onChanged} />
           )}
         </DialogContent>
       </Dialog>
@@ -276,7 +276,9 @@ function ShiftHistory({ canManage, onChanged }: { canManage: boolean; onChanged:
 }
 
 /** Owner: atur jadwal shift & kewajiban buka shift. */
-function ShiftSettings({ schedule, requireShift, openWindow, onSaved }: { schedule: ShiftSlot[]; requireShift: boolean; openWindow?: ShiftStatus['open_window']; onSaved: () => void }) {
+function ShiftSettings({ schedule, requireShift, openWindow, notify, onSaved }: { schedule: ShiftSlot[]; requireShift: boolean; openWindow?: ShiftStatus['open_window']; notify?: ShiftStatus['notify_settings']; onSaved: () => void }) {
+  const [wa, setWa] = useState(notify?.owner_whatsapp ?? '');
+  const [threshold, setThreshold] = useState(String(notify?.shift_alert_threshold ?? 10000));
   const [rows, setRows] = useState<ShiftSlot[]>(schedule);
   const [req, setReq] = useState(requireShift);
   const [winStart, setWinStart] = useState(openWindow?.start ?? '08:00');
@@ -286,7 +288,7 @@ function ShiftSettings({ schedule, requireShift, openWindow, onSaved }: { schedu
   const save = async () => {
     setSaving(true);
     try {
-      await api.put('/cashier-shifts-settings', { shift_schedule: rows.filter((r) => r.name && r.start), require_shift: req, shift_open_start: winStart, shift_open_end: winEnd });
+      await api.put('/cashier-shifts-settings', { shift_schedule: rows.filter((r) => r.name && r.start), require_shift: req, shift_open_start: winStart, shift_open_end: winEnd, owner_whatsapp: wa.trim() || null, shift_alert_threshold: Number(threshold) || 0 });
       toast.success('Jadwal shift disimpan');
       onSaved();
     } catch (e: any) {
@@ -323,6 +325,25 @@ function ShiftSettings({ schedule, requireShift, openWindow, onSaved }: { schedu
           Di luar jam ini kasir tidak bisa membuka shift pertama hari itu — owner tetap bisa membuka kapan pun.
           Shift berikutnya (serah terima) boleh dibuka kapan saja.
         </p>
+      </div>
+      <div className="rounded-lg border p-3 space-y-2">
+        <p className="text-sm font-medium">Notifikasi ke owner</p>
+        <p className="text-xs text-muted-foreground">
+          Owner (dan pengelola outlet) mendapat notifikasi di lonceng 🔔 saat kas shift selisih di atas batas, atau saat kasir minta izin buka shift.
+        </p>
+        <div className="grid sm:grid-cols-2 gap-2">
+          <label className="space-y-1">
+            <span className="text-xs text-muted-foreground">Batas selisih kas (Rp)</span>
+            <Input type="number" min={0} inputMode="numeric" value={threshold} onChange={(e) => setThreshold(e.target.value)} />
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs text-muted-foreground">No. WhatsApp owner (opsional)</span>
+            <Input inputMode="tel" placeholder="08xxxxxxxxxx" value={wa} onChange={(e) => setWa(e.target.value)} />
+          </label>
+        </div>
+        {notify && !notify.wa_ready && wa.trim() && (
+          <p className="text-xs text-warning">WA belum aktif di server (template WhatsApp owner belum diatur) — sementara notifikasi hanya muncul di aplikasi.</p>
+        )}
       </div>
       <label className="flex items-center justify-between gap-3 rounded-lg border p-3">
         <span>

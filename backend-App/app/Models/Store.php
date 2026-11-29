@@ -102,6 +102,8 @@ class Store extends Model
         'require_shift',
         'shift_open_start',
         'shift_open_end',
+        'owner_whatsapp',
+        'shift_alert_threshold',
         'location',
         'owner_id',
         'image',
@@ -258,7 +260,7 @@ class Store extends Model
         }
         $w = $this->shiftOpenWindow();
         $time = $at->format('H:i');
-        if ($time >= $w['start'] && $time <= $w['end']) {
+        if (($time >= $w['start'] && $time <= $w['end']) || $this->hasShiftOpenGrant($user, $at)) {
             return ['allowed' => true, 'message' => null];
         }
         return [
@@ -266,6 +268,18 @@ class Store extends Model
             'message' => "Shift pertama hari ini hanya bisa dibuka kasir jam {$w['start']}–{$w['end']}. "
                 . ($time < $w['start'] ? 'Tunggu sampai jam ' . $w['start'] . ', atau minta owner membukakan shift.' : 'Sudah lewat jam buka — minta owner membukakan shift.'),
         ];
+    }
+
+    /** Owner sudah mengizinkan kasir ini buka shift di luar jam buka (30 menit)? */
+    public function hasShiftOpenGrant(User $user, ?\Carbon\Carbon $at = null): bool
+    {
+        $at ??= now();
+        return AppNotification::where('user_id', $user->id)
+            ->where('store_id', $this->id)
+            ->where('type', 'shift_open_granted')
+            ->where('created_at', '>=', $at->copy()->subMinutes(30))
+            ->get(['data'])
+            ->contains(fn ($n) => isset($n->data['until']) && \Carbon\Carbon::parse($n->data['until'])->gte($at));
     }
 
     public function hasFeature(string $feature): bool
