@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Loader2, MessageCircle, Paperclip, Search, Shield, Trash2, Users, X } from 'lucide-react';
 import { toast } from 'sonner';
@@ -8,6 +8,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ChatThread } from '@/components/chat/ChatThread';
+import { PushToggle } from '@/components/PushToggle';
+import { playTing } from '@/lib/push';
 import {
   CHAT_LIST_KEY, type ChatConversationRow, type ChatUser, chatTime, roleTone, useChatConversations, useChatRealtime, useChatUi,
 } from '@/lib/chat';
@@ -48,6 +50,7 @@ function Avatar({ name, role, group }: { name: string; role?: string; group?: bo
 export function ChatWidget() {
   const { user } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const { open, activeId, activeTitle, setOpen, openConversation, back } = useChatUi();
   const { data, refresh } = useChatConversations();
@@ -69,6 +72,7 @@ export function ChatWidget() {
       const c = [...convs].filter((x) => x.unread > 0 && x.id !== (open ? activeId : -1))
         .sort((a, b) => (b.last_message?.id ?? 0) - (a.last_message?.id ?? 0))[0];
       if (c?.last_message && c.last_message.user_id !== user?.id) {
+        playTing('chat');
         toast(`💬 ${c.type === 'group' ? `${c.last_message.user_name} · ${c.title}` : c.title}`, {
           description: c.last_message.body || (c.last_message.has_attachment ? '📎 Lampiran' : ''),
           action: { label: 'Buka', onClick: () => openConversation(c.id, c.title) },
@@ -78,6 +82,17 @@ export function ChatWidget() {
     }
     prevTotal.current = unread;
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Dibuka dari notifikasi push: /?chat=ID → langsung buka percakapannya
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const cid = Number(params.get('chat'));
+    if (!cid) return;
+    openConversation(cid, convs.find((c) => c.id === cid)?.title ?? '');
+    params.delete('chat');
+    const qs = params.toString();
+    navigate(`${location.pathname}${qs ? `?${qs}` : ''}`, { replace: true });
+  }, [location.search]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const hideBubble = (h: boolean) => {
     setHidden(h);
@@ -146,6 +161,7 @@ export function ChatWidget() {
                 ))}
               </div>
               <div className="flex-1 overflow-y-auto min-h-0">
+                {view === 'chats' && <PushToggle variant="banner" />}
                 {view === 'chats' && <ConversationList convs={convs} loading={!data} onOpen={(c) => openConversation(c.id, c.title)} onNew={() => setView('contacts')} />}
                 {view === 'contacts' && (
                   <ContactList onPick={async (u) => {
@@ -161,6 +177,7 @@ export function ChatWidget() {
                 )}
                 {view === 'admin' && isAdmin && <AdminChatTools onChanged={refresh} />}
               </div>
+              <div className="shrink-0"><PushToggle /></div>
               <p className="text-[11px] text-muted-foreground text-center px-3 py-1.5 border-t shrink-0">
                 {data?.retention_days == null ? 'Chat Anda tidak dihapus otomatis (admin).' : `Chat yang Anda kirim otomatis terhapus setelah ${data.retention_days} hari.`}
               </p>

@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Bell, CheckCheck, Loader2, LockOpen, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
+import { PushToggle } from '@/components/PushToggle';
+import { playTing } from '@/lib/push';
 import api from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -45,6 +47,8 @@ export function NotificationBell({ className = '' }: { className?: string }) {
   const { user, isOwner, hasPermission } = useAuth();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const location = useLocation();
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [granting, setGranting] = useState<number | null>(null);
   const seen = useRef<number | null>(null);
@@ -64,6 +68,7 @@ export function NotificationBell({ className = '' }: { className?: string }) {
     if (!items.length) return;
     const maxId = Math.max(...items.map((n) => n.id));
     if (seen.current !== null) {
+      if (items.some((n) => n.id > seen.current! && !n.read_at)) playTing('alert');
       items.filter((n) => n.id > seen.current! && !n.read_at).slice(0, 3).forEach((n) => {
         const fn = n.type === 'shift_discrepancy' ? toast.error : n.type === 'shift_open_granted' ? toast.success : toast.warning;
         fn(n.title, { description: n.body ?? undefined, duration: 10000 });
@@ -76,6 +81,21 @@ export function NotificationBell({ className = '' }: { className?: string }) {
   }, [items, qc]);
 
   const refresh = () => qc.invalidateQueries({ queryKey: QK });
+
+  // Dibuka dari notifikasi push: /?notif=1 → buka lonceng (hanya lonceng yang sedang terlihat)
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('notif') !== '1' || !user) return;
+    const t = setTimeout(() => {
+      if (!triggerRef.current || triggerRef.current.offsetParent === null) return;
+      refresh();
+      setOpen(true);
+      params.delete('notif');
+      const qs = params.toString();
+      navigate(`${location.pathname}${qs ? `?${qs}` : ''}`, { replace: true });
+    }, 50);
+    return () => clearTimeout(t);
+  }, [location.search, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const markRead = async (n: AppNotification) => {
     if (!n.read_at) {
@@ -113,7 +133,7 @@ export function NotificationBell({ className = '' }: { className?: string }) {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" className={`relative h-9 w-9 ${className}`} aria-label={`Notifikasi${unread ? `, ${unread} belum dibaca` : ''}`}>
+        <Button ref={triggerRef} variant="ghost" size="icon" className={`relative h-9 w-9 ${className}`} aria-label={`Notifikasi${unread ? `, ${unread} belum dibaca` : ''}`}>
           <Bell className={`h-5 w-5 ${unread ? 'text-primary' : ''}`} />
           {unread > 0 && (
             <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center">
@@ -159,6 +179,7 @@ export function NotificationBell({ className = '' }: { className?: string }) {
             );
           })}
         </div>
+        <PushToggle />
       </PopoverContent>
     </Popover>
   );

@@ -103,3 +103,54 @@ self.addEventListener('fetch', (event) => {
   // Aset statis (JS/CSS/font/gambar hasil build & /storage)
   event.respondWith(staleWhileRevalidate(request, STATIC_CACHE));
 });
+
+/* ------------------------------------------------------------------
+ * Notifikasi push (chat & lonceng) — bunyi di HP walau aplikasi ditutup.
+ * Android: Chrome/Edge/Samsung Internet. iOS 16.4+: aplikasi harus dipasang ke Layar Utama.
+ * ------------------------------------------------------------------ */
+const IS_IOS = /iPhone|iPad|iPod/i.test(self.navigator.userAgent || '');
+
+self.addEventListener('push', (event) => {
+  let p = {};
+  try {
+    p = event.data ? event.data.json() : {};
+  } catch (e) {
+    p = { title: 'KedaiPOS', body: event.data ? event.data.text() : '' };
+  }
+
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    // Beri tahu tab yang terbuka supaya langsung memuat ulang data (chat/lonceng)
+    wins.forEach((c) => c.postMessage({ type: 'push', payload: p }));
+
+    // Aplikasi sedang dipakai di layar → cukup bunyi & toast di dalam aplikasi.
+    // (iOS wajib selalu menampilkan notifikasi, jadi tetap ditampilkan.)
+    const inUse = wins.some((c) => c.visibilityState === 'visible' && c.focused);
+    if (inUse && !IS_IOS) return;
+
+    await self.registration.showNotification(p.title || 'KedaiPOS', {
+      body: p.body || '',
+      icon: '/logo.png',
+      tag: p.tag || undefined,
+      renotify: !!p.tag,
+      vibrate: [200, 100, 200],
+      data: { url: p.url || '/', ...(p.data || {}) },
+    });
+  })());
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || '/';
+
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const win = wins.find((c) => new URL(c.url).origin === self.location.origin);
+    if (win) {
+      await win.focus();
+      win.postMessage({ type: 'open', url });
+      return;
+    }
+    await self.clients.openWindow(url);
+  })());
+});

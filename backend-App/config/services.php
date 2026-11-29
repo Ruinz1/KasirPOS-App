@@ -35,6 +35,13 @@ return [
         ],
     ],
 
+    // Notifikasi push ke HP (Web Push). Buat kunci: php artisan webpush:vapid
+    'webpush' => [
+        'public_key' => env('VAPID_PUBLIC_KEY'),
+        'private_key' => env('VAPID_PRIVATE_KEY'),
+        'subject' => env('VAPID_SUBJECT'),
+    ],
+
     'whatsapp' => [
         // "meta" = langsung ke Meta WhatsApp Cloud API, "gateway" = via chat.api.co.id
         'provider' => env('WHATSAPP_PROVIDER', 'gateway'),

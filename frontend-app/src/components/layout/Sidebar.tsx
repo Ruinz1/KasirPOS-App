@@ -21,6 +21,7 @@ import { OutletSwitcher } from './OutletSwitcher';
 import { NotificationBell } from './NotificationBell';
 import { ChatHeaderButton } from '@/components/chat/ChatWidget';
 import { disconnectEcho } from '@/lib/echo';
+import { detachPush } from '@/lib/push';
 import { useNavGroups } from './navConfig';
 
 interface SidebarInnerProps {
@@ -59,6 +60,7 @@ function SidebarInner({ collapsed = false, onNavigate }: SidebarInnerProps) {
 
   const handleLogout = async () => {
     disconnectEcho();
+    await detachPush();
     try {
       await api.post('/logout');
       localStorage.removeItem('token');

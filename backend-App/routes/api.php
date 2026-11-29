@@ -240,6 +240,10 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::delete('/chat/messages/{id}', [\App\Http\Controllers\ChatController::class, 'destroyMessage']);
     Route::get('/chat/admin/users', [\App\Http\Controllers\ChatController::class, 'adminUsers']);
     Route::delete('/chat/admin/users/{userId}/messages', [\App\Http\Controllers\ChatController::class, 'adminPurgeUser']);
+    Route::get('/push/config', [\App\Http\Controllers\PushSubscriptionController::class, 'config']);
+    Route::post('/push/subscribe', [\App\Http\Controllers\PushSubscriptionController::class, 'subscribe'])->middleware('throttle:20,1');
+    Route::post('/push/unsubscribe', [\App\Http\Controllers\PushSubscriptionController::class, 'unsubscribe']);
+    Route::post('/push/test', [\App\Http\Controllers\PushSubscriptionController::class, 'test'])->middleware('throttle:5,1');
     Route::get('/notifications', [\App\Http\Controllers\AppNotificationController::class, 'index']);
     Route::post('/notifications/read-all', [\App\Http\Controllers\AppNotificationController::class, 'readAll']);
     Route::post('/notifications/{id}/read', [\App\Http\Controllers\AppNotificationController::class, 'read']);

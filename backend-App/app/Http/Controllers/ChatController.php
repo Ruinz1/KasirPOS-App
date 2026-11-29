@@ -9,6 +9,7 @@ use App\Models\Store;
 use App\Models\User;
 use App\Events\ChatEvent;
 use App\Services\AuditLogger;
+use App\Services\WebPush;
 use App\Support\ChatAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -251,7 +252,45 @@ class ChatController extends Controller
         $msg->load('user:id,name,role');
         $msg->user?->setAppends([]);
         ChatEvent::emit($c, 'message', ['message' => $msg->toArray()]);
+        $this->pushNewMessage($c, $msg, $user);
         return response()->json($msg, 201);
+    }
+
+    /** Penerima pesan (selain pengirim) yang perlu dibunyikan di HP-nya. @return int[] */
+    public static function pushRecipients(ChatConversation $c, int $senderId): array
+    {
+        if ($c->type === 'direct') {
+            $ids = [(int) $c->user_a_id, (int) $c->user_b_id];
+        } else {
+            // Grup outlet: owner outlet + semua akun yang terdaftar di outlet itu (admin tidak ikut grup)
+            $ids = User::withoutGlobalScopes()->where('store_id', $c->store_id)
+                ->where('role', '!=', 'admin')->pluck('id')->map(fn ($id) => (int) $id)->all();
+            if ($owner = Store::withoutGlobalScopes()->whereKey($c->store_id)->value('owner_id')) {
+                $ids[] = (int) $owner;
+            }
+        }
+        return array_values(array_diff(array_unique($ids), [$senderId]));
+    }
+
+    private function pushNewMessage(ChatConversation $c, ChatMessage $m, User $sender): void
+    {
+        $who = "{$sender->name} ({$m->sender_role})";
+        $text = $m->body ? mb_strimwidth($m->body, 0, 140, '…') : '📎 ' . ($m->is_image ? 'Gambar' : ($m->attachment_name ?: 'Lampiran'));
+        if ($c->type === 'group') {
+            $store = Store::withoutGlobalScopes()->whereKey($c->store_id)->value('name') ?: 'Outlet';
+            $title = "💬 Grup {$store}";
+            $body = "{$who}: {$text}";
+        } else {
+            $title = "💬 {$who}";
+            $body = $text;
+        }
+        WebPush::queue(self::pushRecipients($c, $sender->id), [
+            'title' => $title,
+            'body' => $body,
+            'url' => '/?chat=' . $c->id,
+            'tag' => 'chat-' . $c->id,
+            'data' => ['kind' => 'chat', 'conversation_id' => $c->id, 'message_id' => $m->id],
+        ]);
     }
 
     public function markRead(Request $request, int $id)
