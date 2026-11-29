@@ -20,6 +20,7 @@ import { useStoreInfo } from '@/lib/business';
 import { OutletSwitcher } from './OutletSwitcher';
 import { NotificationBell } from './NotificationBell';
 import { ChatHeaderButton } from '@/components/chat/ChatWidget';
+import { disconnectEcho } from '@/lib/echo';
 import { useNavGroups } from './navConfig';
 
 interface SidebarInnerProps {
@@ -57,6 +58,7 @@ function SidebarInner({ collapsed = false, onNavigate }: SidebarInnerProps) {
   const storeLocation = storeData?.location || '';
 
   const handleLogout = async () => {
+    disconnectEcho();
     try {
       await api.post('/logout');
       localStorage.removeItem('token');

@@ -7,7 +7,9 @@ use App\Models\ChatMessage;
 use App\Models\ChatRead;
 use App\Models\Store;
 use App\Models\User;
+use App\Events\ChatEvent;
 use App\Services\AuditLogger;
+use App\Support\ChatAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
@@ -26,48 +28,17 @@ class ChatController extends Controller
 
     // ---------------------------------------------------------------- akses
 
-    /** Outlet tempat user berada (owner: semua outlet miliknya). */
-    private function storesOf(User $user): array
-    {
-        if ($user->role === 'admin') {
-            return [];
-        }
-        if ($user->role === 'owner') {
-            return array_map('intval', Store::withoutGlobalScopes()->where('owner_id', $user->id)->pluck('id')->all());
-        }
-        return $user->store_id ? [(int) $user->store_id] : [];
-    }
-
-    private function canDirect(User $a, User $b): bool
-    {
-        if ($a->id === $b->id) {
-            return false;
-        }
-        if ($a->role === 'admin' || $b->role === 'admin') {
-            return true;
-        }
-        return (bool) array_intersect($this->storesOf($a), $this->storesOf($b));
-    }
-
-    private function canAccess(User $user, ChatConversation $c): bool
-    {
-        if ($c->type === 'direct') {
-            return in_array($user->id, [(int) $c->user_a_id, (int) $c->user_b_id], true);
-        }
-        return in_array((int) $c->store_id, $this->storesOf($user), true);
-    }
-
     private function findAccessible(int $id): ChatConversation
     {
         $c = ChatConversation::findOrFail($id);
-        abort_unless($this->canAccess(Auth::user(), $c), 403, 'Anda tidak punya akses ke chat ini.');
+        abort_unless(ChatAccess::canAccess(Auth::user(), $c), 403, 'Anda tidak punya akses ke chat ini.');
         return $c;
     }
 
     /** Pastikan grup outlet-outlet user sudah ada. */
     private function ensureGroups(User $user): void
     {
-        foreach ($this->storesOf($user) as $sid) {
+        foreach (ChatAccess::storesOf($user) as $sid) {
             ChatConversation::firstOrCreate(['key' => "store:$sid"], ['type' => 'group', 'store_id' => $sid]);
         }
     }
@@ -129,7 +100,7 @@ class ChatController extends Controller
         $this->prunePeriodically();
         $this->ensureGroups($user);
 
-        $stores = $this->storesOf($user);
+        $stores = ChatAccess::storesOf($user);
         $convs = ChatConversation::query()
             ->where(function ($q) use ($user, $stores) {
                 $q->where(fn ($d) => $d->where('type', 'direct')->where(fn ($x) => $x->where('user_a_id', $user->id)->orWhere('user_b_id', $user->id)))
@@ -188,7 +159,7 @@ class ChatController extends Controller
         $user = Auth::user();
         $q = User::withoutGlobalScopes()->where('id', '!=', $user->id);
         if ($user->role !== 'admin') {
-            $stores = $this->storesOf($user) ?: [0];
+            $stores = ChatAccess::storesOf($user) ?: [0];
             $ownerIds = Store::withoutGlobalScopes()->whereIn('id', $stores)->pluck('owner_id')->filter()->all();
             $q->where(fn ($w) => $w->whereIn('store_id', $stores)
                 ->orWhereIn('id', $ownerIds)
@@ -196,7 +167,7 @@ class ChatController extends Controller
         }
         $users = $q->orderByRaw("CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 2 ELSE 1 END")->orderBy('name')
             ->limit(300)->get();
-        return response()->json($users->filter(fn ($u) => $this->canDirect($user, $u))->map(fn ($u) => $this->userCard($u))->values());
+        return response()->json($users->filter(fn ($u) => ChatAccess::canDirect($user, $u))->map(fn ($u) => $this->userCard($u))->values());
     }
 
     /** Buka (atau buat) chat pribadi dengan seorang user. */
@@ -205,9 +176,9 @@ class ChatController extends Controller
         $user = Auth::user();
         $v = $request->validate(['user_id' => 'required|integer']);
         $other = User::withoutGlobalScopes()->findOrFail($v['user_id']);
-        abort_unless($this->canDirect($user, $other), 403, 'Chat hanya bisa dengan akun yang satu toko.');
+        abort_unless(ChatAccess::canDirect($user, $other), 403, 'Chat hanya bisa dengan akun yang satu toko.');
 
-        $shared = array_values(array_intersect($this->storesOf($user), $this->storesOf($other)));
+        $shared = array_values(array_intersect(ChatAccess::storesOf($user), ChatAccess::storesOf($other)));
         $c = ChatConversation::firstOrCreate(
             ['key' => ChatConversation::directKey($user->id, $other->id)],
             ['type' => 'direct', 'user_a_id' => min($user->id, $other->id), 'user_b_id' => max($user->id, $other->id), 'store_id' => $shared[0] ?? null],
@@ -253,7 +224,7 @@ class ChatController extends Controller
         // Chat pribadi: pastikan masih satu toko (mis. karyawan sudah pindah outlet)
         if ($c->type === 'direct') {
             $other = User::withoutGlobalScopes()->find((int) $c->user_a_id === $user->id ? $c->user_b_id : $c->user_a_id);
-            abort_unless($other && $this->canDirect($user, $other), 403, 'Akun ini sudah tidak satu toko dengan Anda.');
+            abort_unless($other && ChatAccess::canDirect($user, $other), 403, 'Akun ini sudah tidak satu toko dengan Anda.');
         }
 
         $data = [
@@ -279,6 +250,7 @@ class ChatController extends Controller
 
         $msg->load('user:id,name,role');
         $msg->user?->setAppends([]);
+        ChatEvent::emit($c, 'message', ['message' => $msg->toArray()]);
         return response()->json($msg, 201);
     }
 
@@ -287,8 +259,12 @@ class ChatController extends Controller
         $c = $this->findAccessible($id);
         $upTo = (int) ($request->input('message_id') ?: $c->last_message_id);
         $read = ChatRead::firstOrNew(['conversation_id' => $c->id, 'user_id' => Auth::id()]);
-        $read->last_read_message_id = max((int) $read->last_read_message_id, $upTo);
+        $before = (int) $read->last_read_message_id;
+        $read->last_read_message_id = max($before, $upTo);
         $read->save();
+        if ($c->type === 'direct' && $read->last_read_message_id > $before) {
+            ChatEvent::emit($c, 'read', ['user_id' => Auth::id(), 'message_id' => $read->last_read_message_id]);
+        }
         return response()->json(['ok' => true]);
     }
 
@@ -299,8 +275,12 @@ class ChatController extends Controller
         $m = ChatMessage::findOrFail($id);
         abort_unless($m->user_id === $user->id || $user->role === 'admin', 403);
         $cid = $m->conversation_id;
+        $mid = $m->id;
         $m->purge();
         self::refreshLastMessages([$cid]);
+        if ($c = ChatConversation::find($cid)) {
+            ChatEvent::emit($c, 'deleted', ['message_id' => $mid]);
+        }
         return response()->json(['ok' => true]);
     }
 
@@ -348,6 +328,8 @@ class ChatController extends Controller
             }
         });
         self::refreshLastMessages(array_keys($cids) ?: [0]);
+        ChatConversation::whereIn('id', array_keys($cids) ?: [0])->get()
+            ->each(fn ($c) => ChatEvent::emit($c, 'purged', ['user_id' => $target->id]));
         AuditLogger::log($request, 'chat.hapus_akun', "Hapus {$n} chat milik {$target->name}", 'User', $target->id, null, ['deleted' => $n], $target->store_id);
         return response()->json(['message' => "{$n} chat milik {$target->name} dihapus.", 'deleted' => $n]);
     }

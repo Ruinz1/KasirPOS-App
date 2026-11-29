@@ -1,8 +1,10 @@
+import { useEffect } from 'react';
 import { create } from 'zustand';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { backendOrigin } from '@/lib/utils';
+import { getEcho, onConnectionChange } from '@/lib/echo';
 
 /** Chat internal toko — dipakai widget bubble & ikon chat di header. */
 
@@ -45,6 +47,9 @@ export interface ChatMessageRow {
 
 interface ChatUiState {
   open: boolean;
+  /** websocket Reverb tersambung -> polling diperlambat */
+  live: boolean;
+  setLive: (l: boolean) => void;
   activeId: number | null;
   activeTitle: string;
   setOpen: (o: boolean) => void;
@@ -55,6 +60,8 @@ interface ChatUiState {
 
 export const useChatUi = create<ChatUiState>((set) => ({
   open: false,
+  live: false,
+  setLive: (live) => set({ live }),
   activeId: null,
   activeTitle: '',
   setOpen: (open) => set({ open }),
@@ -69,15 +76,61 @@ export const CHAT_LIST_KEY = ['chat', 'conversations'];
 export function useChatConversations() {
   const { user } = useAuth();
   const open = useChatUi((s) => s.open);
+  const live = useChatUi((s) => s.live);
   const qc = useQueryClient();
   const q = useQuery<{ conversations: ChatConversationRow[]; unread_total: number; retention_days: number | null }>({
     queryKey: CHAT_LIST_KEY,
     queryFn: async () => (await api.get('/chat/conversations')).data,
     enabled: !!user,
-    refetchInterval: open ? 5_000 : 15_000,
+    // Realtime aktif: polling hanya cadangan (60 dtk). Tanpa realtime: 5 dtk saat terbuka, 15 dtk saat tertutup.
+    refetchInterval: live ? 60_000 : open ? 5_000 : 15_000,
     refetchIntervalInBackground: false,
   });
   return { ...q, refresh: () => qc.invalidateQueries({ queryKey: CHAT_LIST_KEY }) };
+}
+
+/** Event realtime dari server (lihat App\\Events\\ChatEvent). */
+export interface ChatRealtimeEvent {
+  kind: 'message' | 'deleted' | 'read' | 'purged';
+  conversation_id: number;
+  message?: ChatMessageRow;
+  message_id?: number;
+  user_id?: number;
+}
+
+const BUS = 'chat:realtime';
+
+export function onChatEvent(cb: (e: ChatRealtimeEvent) => void): () => void {
+  const h = (ev: Event) => cb((ev as CustomEvent<ChatRealtimeEvent>).detail);
+  window.addEventListener(BUS, h);
+  return () => window.removeEventListener(BUS, h);
+}
+
+/**
+ * Berlangganan channel chat milik user (chat pribadi) + grup outlet-nya.
+ * Dipanggil sekali di widget chat.
+ */
+export function useChatRealtime(storeIds: number[]) {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const setLive = useChatUi((s) => s.setLive);
+  const key = storeIds.slice().sort((a, b) => a - b).join(',');
+
+  useEffect(() => {
+    const echo = user ? getEcho() : null;
+    if (!echo || !user) { setLive(false); return; }
+    const stopConn = onConnectionChange((state) => setLive(state === 'connected'));
+    const handler = (e: ChatRealtimeEvent) => {
+      window.dispatchEvent(new CustomEvent(BUS, { detail: e }));
+      qc.invalidateQueries({ queryKey: CHAT_LIST_KEY });
+    };
+    const names = [`chat.user.${user.id}`, ...key.split(',').filter(Boolean).map((id) => `chat.store.${id}`)];
+    names.forEach((n) => echo.private(n).listen('.chat', handler));
+    return () => {
+      names.forEach((n) => echo.leave(n));
+      stopConn();
+    };
+  }, [user?.id, key]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 export const fileUrl = (u?: string | null) => (u ? (u.startsWith('http') ? u : `${backendOrigin()}${u}`) : '');

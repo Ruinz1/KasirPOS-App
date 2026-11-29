@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ChatThread } from '@/components/chat/ChatThread';
 import {
-  CHAT_LIST_KEY, type ChatConversationRow, type ChatUser, chatTime, roleTone, useChatConversations, useChatUi,
+  CHAT_LIST_KEY, type ChatConversationRow, type ChatUser, chatTime, roleTone, useChatConversations, useChatRealtime, useChatUi,
 } from '@/lib/chat';
 
 const HIDE_KEY = 'chatBubbleHidden';
@@ -58,6 +58,8 @@ export function ChatWidget() {
 
   const convs = data?.conversations ?? [];
   const unread = data?.unread_total ?? 0;
+  const live = useChatUi((s) => s.live);
+  useChatRealtime(convs.filter((c) => c.type === 'group' && c.store_id).map((c) => c.store_id as number));
   const active = convs.find((c) => c.id === activeId);
 
   // Toast saat ada pesan baru & chat tertutup (atau sedang di percakapan lain)
@@ -122,7 +124,11 @@ export function ChatWidget() {
                 </div>
               </>
             ) : (
-              <p className="font-semibold flex-1 flex items-center gap-2"><MessageCircle className="w-5 h-5" />Chat Toko</p>
+              <p className="font-semibold flex-1 flex items-center gap-2">
+                <MessageCircle className="w-5 h-5" />Chat Toko
+                <span title={live ? 'Tersambung realtime' : 'Mode cadangan: pesan dicek tiap beberapa detik'}
+                  className={`w-2 h-2 rounded-full ${live ? 'bg-emerald-300' : 'bg-white/40'}`} aria-label={live ? 'Realtime' : 'Polling'} />
+              </p>
             )}
             {hidden && !activeId && (
               <button onClick={() => hideBubble(false)} className="text-[11px] underline opacity-90 mr-1">Tampilkan bubble</button>

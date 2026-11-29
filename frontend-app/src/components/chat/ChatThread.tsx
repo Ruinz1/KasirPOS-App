@@ -5,7 +5,7 @@ import api from '@/lib/api';
 import { useAuth } from '@/hooks/useAuth';
 import { Button } from '@/components/ui/button';
 import {
-  type ChatMessageRow, MAX_FILE_MB, chatDay, chatTime, fileUrl, fmtSize, roleTone, useChatUi,
+  type ChatMessageRow, MAX_FILE_MB, chatDay, chatTime, fileUrl, fmtSize, onChatEvent, roleTone, useChatUi,
 } from '@/lib/chat';
 
 /**
@@ -16,6 +16,7 @@ export function ChatThread({ conversationId, isGroup, onActivity }: { conversati
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
   const panelOpen = useChatUi((s) => s.open);
+  const live = useChatUi((s) => s.live);
   const [messages, setMessages] = useState<ChatMessageRow[]>([]);
   const [otherRead, setOtherRead] = useState<number>(0);
   const [loading, setLoading] = useState(true);
@@ -73,7 +74,22 @@ export function ChatThread({ conversationId, isGroup, onActivity }: { conversati
     return () => { alive = false; };
   }, [conversationId, markRead]);
 
-  // Polling pesan baru
+  // Realtime: pesan baru / dihapus / dibaca langsung dari websocket
+  useEffect(() => onChatEvent((e) => {
+    if (e.conversation_id !== conversationId) return;
+    if (e.kind === 'message' && e.message) {
+      if (lastId.current) merge([e.message]);
+      if (useChatUi.getState().open) markRead();
+    } else if (e.kind === 'deleted' && e.message_id) {
+      setMessages((p) => p.filter((m) => m.id !== e.message_id));
+    } else if (e.kind === 'purged' && e.user_id) {
+      setMessages((p) => p.filter((m) => m.user_id !== e.user_id));
+    } else if (e.kind === 'read' && e.message_id && e.user_id !== user?.id) {
+      setOtherRead((r) => Math.max(r, e.message_id!));
+    }
+  }), [conversationId, markRead, user?.id]);
+
+  // Polling pesan baru (cadangan bila websocket tidak tersambung)
   useEffect(() => {
     if (!panelOpen) return;
     const t = setInterval(async () => {
@@ -84,9 +100,9 @@ export function ChatThread({ conversationId, isGroup, onActivity }: { conversati
         setOtherRead(data.other_read_id ?? 0);
         if (data.messages.length) markRead();
       } catch { /* abaikan, coba lagi */ }
-    }, 3000);
+    }, live ? 30_000 : 3000);
     return () => clearInterval(t);
-  }, [conversationId, panelOpen, markRead]);
+  }, [conversationId, panelOpen, markRead, live]);
 
   useLayoutEffect(() => {
     if (stickBottom.current) scrollToBottom();
