@@ -299,6 +299,7 @@ class OrderController extends Controller
         \Carbon\CarbonInterface $at,
         ?int $excludeOrderId = null,
         bool $autoOnly = false,
+        ?int $currentOrderId = null,
     ): array {
         if (!$storeId) {
             return [$items, null];
@@ -312,6 +313,7 @@ class OrderController extends Controller
             $excludeOrderId,
             true,
             $autoOnly,
+            $currentOrderId,
         );
 
         return [PromoEngine::expandItems($items, $result), $result];
@@ -1231,6 +1233,7 @@ class OrderController extends Controller
                 $order->created_at->copy(),
                 null,
                 true,
+                $order->id,
             );
 
             foreach ($orderItems as $item) {

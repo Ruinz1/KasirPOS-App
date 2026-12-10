@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
 import { BadgePercent, CheckCircle2, ShieldCheck, Zap } from 'lucide-react';
-import { type ActivePromo, type SelectedPromo, promoRuleText } from '@/lib/promo';
+import { type ActivePromo, type SelectedPromo, promoRuleText, quotaUnitLabel } from '@/lib/promo';
 
 interface Props {
     open: boolean;
@@ -60,7 +60,7 @@ export function PromoPickerDialog({ open, onOpenChange, promos, selected, onAppl
                                         <p className="text-xs text-muted-foreground">{promoRuleText(promo)}</p>
                                         {promo.remaining_today !== null && (
                                             <p className={`text-xs mt-0.5 ${quotaOut ? 'text-destructive' : 'text-muted-foreground'}`}>
-                                                Sisa kuota hari ini: {promo.remaining_today} porsi
+                                                Sisa kuota hari ini: {promo.remaining_today} {quotaUnitLabel(promo.quota_unit)}
                                             </p>
                                         )}
                                     </div>
@@ -132,7 +132,7 @@ export function PromoPickerDialog({ open, onOpenChange, promos, selected, onAppl
                             <div key={p.id} className="text-xs flex justify-between gap-2">
                                 <span>{p.name}</span>
                                 <span className="text-muted-foreground">
-                                    {p.remaining_today !== null ? `sisa ${p.remaining_today} porsi hari ini` : 'tanpa batas'}
+                                    {p.remaining_today !== null ? `sisa ${p.remaining_today} ${quotaUnitLabel(p.quota_unit)} hari ini` : 'tanpa batas'}
                                 </span>
                             </div>
                         ))}

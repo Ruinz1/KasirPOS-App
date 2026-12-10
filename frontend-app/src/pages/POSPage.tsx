@@ -66,7 +66,7 @@ import { DeliveryLocationPicker } from '@/components/pos/DeliveryLocationPicker'
 import { KitchenPrinterSettings } from '@/components/pos/KitchenPrinterSettings';
 import { PromoPickerDialog } from '@/components/pos/PromoPickerDialog';
 import { usePromoCart } from '@/hooks/usePromoCart';
-import type { SelectedPromo } from '@/lib/promo';
+import { quotaUnitLabel, type SelectedPromo } from '@/lib/promo';
 import { loadKitchenPrinterConfig, type KitchenPrinterConfig } from '@/lib/kitchenPrinterMap';
 import { kitchenOrderInfo, printKitchenViaQz as printKitchenTicketsViaQz } from '@/lib/kitchenQzPrint';
 
@@ -1681,7 +1681,7 @@ export default function POSPage() {
                                 </div>
                                 <p className="font-bold text-green-700 dark:text-green-400">{formatCurrency(ap.price)}</p>
                                 {ap.promo.remaining_today !== null && (
-                                  <p className="text-[10px] text-muted-foreground">Sisa {ap.promo.remaining_today} porsi hari ini</p>
+                                  <p className="text-[10px] text-muted-foreground">Sisa {ap.promo.remaining_today} {quotaUnitLabel(ap.promo.quota_unit)} hari ini</p>
                                 )}
                               </div>
                             );

@@ -81,6 +81,7 @@ class PromoController extends Controller
             ->where(fn ($q) => $q->whereNull('orders.status')->orWhere('orders.status', '!=', 'cancelled'))
             ->groupBy('order_items.promo_id', 'orders.store_id')
             ->selectRaw('order_items.promo_id, orders.store_id, SUM(order_items.quantity) as units,
+                COUNT(DISTINCT orders.id) as orders,
                 SUM((COALESCE(order_items.original_price, order_items.price) - order_items.price) * order_items.quantity) as discount')
             ->get();
 
@@ -107,6 +108,7 @@ class PromoController extends Controller
             $row['today'] = $usage->where('promo_id', $promo->id)->map(fn ($u) => [
                 'store_id' => (int) $u->store_id,
                 'units' => (int) $u->units,
+                'orders' => (int) $u->orders,
                 'discount' => (float) $u->discount,
             ])->values();
             $total = $totals->get($promo->id);
@@ -159,6 +161,7 @@ class PromoController extends Controller
             'start_date' => 'required|date',
             'end_date' => 'required|date|after_or_equal:start_date',
             'daily_quota' => 'nullable|integer|min:1|max:100000',
+            'quota_unit' => ['nullable', Rule::in([Promo::QUOTA_PORTION, Promo::QUOTA_ORDER])],
             'buy_qty' => 'required_if:type,buy_get|nullable|integer|min:1|max:50',
             'free_qty' => 'required_if:type,buy_get|nullable|integer|min:1|max:50',
             'max_per_order' => 'nullable|integer|min:1|max:100',
@@ -215,6 +218,7 @@ class PromoController extends Controller
                 'start_date' => $validated['start_date'],
                 'end_date' => $validated['end_date'],
                 'daily_quota' => $validated['daily_quota'] ?? null,
+                'quota_unit' => $validated['quota_unit'] ?? Promo::QUOTA_PORTION,
                 'buy_qty' => $isBuyGet ? $validated['buy_qty'] : null,
                 'free_qty' => $isBuyGet ? $validated['free_qty'] : null,
                 'max_per_order' => $isBuyGet ? ($validated['max_per_order'] ?? null) : null,
@@ -310,6 +314,7 @@ class PromoController extends Controller
             'free_qty' => $p->free_qty,
             'max_per_order' => $p->max_per_order,
             'daily_quota' => $p->daily_quota,
+            'quota_unit' => $p->quota_unit,
             'remaining_today' => $p->daily_quota === null ? null : max(0, $p->daily_quota - ($used[$p->id] ?? 0)),
             'menu_items' => $p->menuItems->map(fn ($m) => [
                 'id' => $m->id,
@@ -347,11 +352,13 @@ class PromoController extends Controller
         // pesanan itu sendiri tidak dihitung sebagai kuota terpakai (edit).
         $at = now();
         $excludeOrderId = null;
+        $currentOrderId = null;
         $manualPromoIds = $validated['promo_ids'] ?? [];
         if (!empty($validated['order_id'])) {
             $order = Order::withoutGlobalScope('store')->find($validated['order_id']);
             if ($order && (int) $order->store_id === $storeId) {
                 $at = $order->created_at->copy();
+                $currentOrderId = $order->id;
                 if (empty($validated['auto_only'])) {
                     $excludeOrderId = $order->id;
                     // Edit pesanan tanpa pilihan promo baru: promo manual yang
@@ -372,6 +379,7 @@ class PromoController extends Controller
             $excludeOrderId,
             false,
             !empty($validated['auto_only']),
+            $currentOrderId,
         );
 
         return response()->json($result);

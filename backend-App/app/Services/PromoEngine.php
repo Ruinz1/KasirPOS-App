@@ -23,8 +23,11 @@ use Illuminate\Support\Facades\DB;
  *  3. Promo `manual` hanya dihitung bila dipilih kasir; `auto` selalu.
  *  4. Item bonus tukar poin tidak pernah ikut promo.
  *
- * Kuota harian dihitung dari porsi promo yang sudah terjual hari itu di outlet
- * yang sama (pesanan batal tidak dihitung).
+ * Kuota harian dihitung per outlet per hari (pesanan batal tidak dihitung):
+ *  - per porsi : porsi promo yang sudah terjual (harga khusus = porsi berharga
+ *                promo, beli-gratis = porsi gratis).
+ *  - per nota  : jumlah nota yang sudah memakai promo. Nota yang kebagian kuota
+ *                mendapat promo untuk semua porsi menu promonya.
  */
 class PromoEngine
 {
@@ -34,6 +37,9 @@ class PromoEngine
      * @param  int[]  $manualPromoIds  promo manual yang dipilih kasir
      * @param  bool  $lock  kunci baris promo (dipakai saat menyimpan pesanan,
      *                      supaya dua kasir tidak memakai sisa kuota yang sama)
+     * @param  ?int  $excludeOrderId  pesanan yang porsinya tidak dihitung (edit pesanan)
+     * @param  ?int  $currentOrderId  pesanan yang sedang dihitung (edit / tambah); untuk
+     *                                kuota per nota, nota ini tidak memakan kuota lagi
      * @return array{
      *     lines: array<int, array<int, array{quantity:int, price:float, original_price:float, promo_id:?int, promo_name:?string}>>,
      *     applied: array<int, array{promo_id:int, name:string, type:string, apply_mode:string, units:int, discount:float}>,
@@ -50,6 +56,7 @@ class PromoEngine
         ?int $excludeOrderId = null,
         bool $lock = false,
         bool $autoOnly = false,
+        ?int $currentOrderId = null,
     ): array {
         $manualPromoIds = array_map('intval', $manualPromoIds);
 
@@ -64,12 +71,14 @@ class PromoEngine
         $promos = $query->get()->filter(fn (Promo $p) => $p->apply_mode === Promo::MODE_AUTO
             || (!$autoOnly && in_array($p->id, $manualPromoIds, true)))->values();
 
-        $usedToday = $this->usedToday($promos, $storeId, $at, $excludeOrderId);
+        $usedToday = $this->usedToday($promos, $storeId, $at, $excludeOrderId, $currentOrderId);
         $remaining = [];
         foreach ($promos as $promo) {
-            $remaining[$promo->id] = $promo->daily_quota === null
+            $left = $promo->daily_quota === null
                 ? PHP_INT_MAX
                 : max(0, $promo->daily_quota - ($usedToday[$promo->id] ?? 0));
+            // Kuota per nota: selama masih ada sisa nota, porsi di nota ini tidak dibatasi.
+            $remaining[$promo->id] = $promo->hasOrderQuota() ? ($left > 0 ? PHP_INT_MAX : 0) : $left;
         }
 
         // Porsi per baris yang belum dapat promo, dan hasil pecahan per baris.
@@ -239,11 +248,15 @@ class PromoEngine
         $quota = [];
         foreach ($promos as $promo) {
             if ($promo->daily_quota !== null) {
+                $used = $usedToday[$promo->id] ?? 0;
                 $quota[$promo->id] = [
                     'promo_id' => $promo->id,
+                    'unit' => $promo->quota_unit,
                     'quota' => $promo->daily_quota,
-                    'used_before' => $usedToday[$promo->id] ?? 0,
-                    'remaining' => max(0, $remaining[$promo->id]),
+                    'used_before' => $used,
+                    'remaining' => $promo->hasOrderQuota()
+                        ? max(0, $promo->daily_quota - $used - (isset($applied[$promo->id]) ? 1 : 0))
+                        : max(0, $remaining[$promo->id]),
                 ];
             }
         }
@@ -316,30 +329,44 @@ class PromoEngine
     }
 
     /**
-     * Porsi promo yang sudah terjual hari ini di outlet ini, per promo.
-     * Harga khusus = porsi berharga promo, beli-gratis = porsi gratis.
+     * Kuota yang sudah terpakai hari ini di outlet ini, per promo:
+     * kuota per porsi = jumlah porsi promo, kuota per nota = jumlah nota.
      *
      * @return array<int, int>
      */
-    public function usedToday(Collection $promos, int $storeId, CarbonInterface $at, ?int $excludeOrderId = null): array
-    {
-        $ids = $promos->whereNotNull('daily_quota')->pluck('id')->all();
-        if (!$ids) {
-            return [];
-        }
+    public function usedToday(
+        Collection $promos,
+        int $storeId,
+        CarbonInterface $at,
+        ?int $excludeOrderId = null,
+        ?int $currentOrderId = null,
+    ): array {
+        $limited = $promos->whereNotNull('daily_quota');
+        $orderIds = $limited->filter(fn (Promo $p) => $p->hasOrderQuota())->pluck('id')->all();
+        $portionIds = $limited->reject(fn (Promo $p) => $p->hasOrderQuota())->pluck('id')->all();
 
-        return DB::table('order_items')
+        $base = fn (array $ids, ?int $exclude) => DB::table('order_items')
             ->join('orders', 'orders.id', '=', 'order_items.order_id')
             ->whereIn('order_items.promo_id', $ids)
             ->where('orders.store_id', $storeId)
             ->whereDate('orders.created_at', $at->toDateString())
             ->where(fn ($q) => $q->whereNull('orders.status')->orWhere('orders.status', '!=', 'cancelled'))
-            ->when($excludeOrderId, fn ($q) => $q->where('orders.id', '!=', $excludeOrderId))
-            ->groupBy('order_items.promo_id')
-            ->selectRaw('order_items.promo_id, SUM(order_items.quantity) as used')
-            ->pluck('used', 'promo_id')
-            ->map(fn ($v) => (int) $v)
-            ->all();
+            ->when($exclude, fn ($q) => $q->where('orders.id', '!=', $exclude))
+            ->groupBy('order_items.promo_id');
+
+        $used = [];
+        if ($portionIds) {
+            $used += $base($portionIds, $excludeOrderId)
+                ->selectRaw('order_items.promo_id, SUM(order_items.quantity) as used')
+                ->pluck('used', 'promo_id')->map(fn ($v) => (int) $v)->all();
+        }
+        if ($orderIds) {
+            // Nota yang sedang diedit / ditambah tidak memakan kuota nota lagi.
+            $used += $base($orderIds, $currentOrderId ?? $excludeOrderId)
+                ->selectRaw('order_items.promo_id, COUNT(DISTINCT orders.id) as used')
+                ->pluck('used', 'promo_id')->map(fn ($v) => (int) $v)->all();
+        }
+        return $used;
     }
 
     private function split(int $qty, float $price, float $original, Promo $promo): array

@@ -19,6 +19,10 @@ class Promo extends Model
     public const MODE_AUTO = 'auto';
     public const MODE_MANUAL = 'manual';
 
+    /** Kuota harian dihitung per porsi promo, atau per nota yang memakai promo. */
+    public const QUOTA_PORTION = 'portion';
+    public const QUOTA_ORDER = 'order';
+
     protected $fillable = [
         'owner_id',
         'name',
@@ -29,6 +33,7 @@ class Promo extends Model
         'start_date',
         'end_date',
         'daily_quota',
+        'quota_unit',
         'buy_qty',
         'free_qty',
         'max_per_order',
@@ -55,6 +60,11 @@ class Promo extends Model
         return $this->belongsToMany(MenuItem::class, 'promo_menu_items')
             ->withoutGlobalScope('store')
             ->withPivot('promo_price');
+    }
+
+    public function hasOrderQuota(): bool
+    {
+        return $this->daily_quota !== null && $this->quota_unit === self::QUOTA_ORDER;
     }
 
     /** Promo aktif di outlet `$storeId` pada tanggal `$date`. */

@@ -9,6 +9,15 @@ import api from '@/lib/api';
 export type PromoType = 'special_price' | 'buy_get';
 export type PromoApplyMode = 'auto' | 'manual';
 export type PromoStatus = 'active' | 'scheduled' | 'ended' | 'inactive';
+/** Satuan kuota harian: per porsi promo, atau per nota yang memakai promo. */
+export type QuotaUnit = 'portion' | 'order';
+
+export const QUOTA_UNIT_LABEL: Record<QuotaUnit, string> = {
+    portion: 'porsi',
+    order: 'nota',
+};
+
+export const quotaUnitLabel = (unit?: QuotaUnit | null) => QUOTA_UNIT_LABEL[unit ?? 'portion'] ?? 'porsi';
 
 export const PROMO_TYPE_LABEL: Record<PromoType, string> = {
     special_price: 'Harga Khusus',
@@ -33,6 +42,7 @@ export interface Promo {
     start_date: string;
     end_date: string;
     daily_quota: number | null;
+    quota_unit: QuotaUnit;
     buy_qty: number | null;
     free_qty: number | null;
     max_per_order: number | null;
@@ -40,7 +50,7 @@ export interface Promo {
     status: PromoStatus;
     stores: Array<{ id: number; name: string }>;
     menu_items: Array<{ id: number; name: string; price: number; store_id: number; promo_price: number | null }>;
-    today: Array<{ store_id: number; units: number; discount: number }>;
+    today: Array<{ store_id: number; units: number; orders: number; discount: number }>;
     totals: { orders: number; units: number; discount: number };
 }
 
@@ -57,6 +67,7 @@ export interface ActivePromo {
     free_qty: number | null;
     max_per_order: number | null;
     daily_quota: number | null;
+    quota_unit: QuotaUnit;
     remaining_today: number | null;
     menu_items: Array<{ id: number; promo_price: number | null }>;
 }
@@ -120,7 +131,7 @@ export function linePreview(preview: PromoPreview | null, index: number): PromoS
 }
 
 /** Ringkasan aturan promo untuk ditampilkan, mis. "Beli 2 gratis 1 · maks 1x/transaksi". */
-export function promoRuleText(p: Pick<Promo, 'type' | 'buy_qty' | 'free_qty' | 'max_per_order' | 'daily_quota'>): string {
+export function promoRuleText(p: Pick<Promo, 'type' | 'buy_qty' | 'free_qty' | 'max_per_order' | 'daily_quota' | 'quota_unit'>): string {
     const parts: string[] = [];
     if (p.type === 'buy_get') {
         parts.push(`Beli ${p.buy_qty ?? 1} gratis ${p.free_qty ?? 1}`);
@@ -128,6 +139,6 @@ export function promoRuleText(p: Pick<Promo, 'type' | 'buy_qty' | 'free_qty' | '
     } else {
         parts.push('Harga khusus per menu');
     }
-    if (p.daily_quota) parts.push(`kuota ${p.daily_quota} porsi/hari/outlet`);
+    if (p.daily_quota) parts.push(`kuota ${p.daily_quota} ${quotaUnitLabel(p.quota_unit)} pertama/hari/outlet`);
     return parts.join(' · ');
 }

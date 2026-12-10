@@ -19,7 +19,9 @@ import {
     type Promo,
     type PromoApplyMode,
     type PromoType,
+    type QuotaUnit,
     PROMO_STATUS_LABEL,
+    quotaUnitLabel,
     PROMO_TYPE_LABEL,
     promoApi,
     promoRuleText,
@@ -50,6 +52,7 @@ interface FormState {
     days: string;
     use_quota: boolean;
     daily_quota: string;
+    quota_unit: QuotaUnit;
     buy_qty: string;
     free_qty: string;
     limit_per_order: boolean;
@@ -71,6 +74,7 @@ const emptyForm = (storeIds: number[]): FormState => ({
     days: '7',
     use_quota: false,
     daily_quota: '100',
+    quota_unit: 'portion',
     buy_qty: '2',
     free_qty: '1',
     limit_per_order: true,
@@ -176,6 +180,7 @@ export default function PromosPage() {
             days: String(differenceInCalendarDays(parseISO(promo.end_date), parseISO(promo.start_date)) + 1),
             use_quota: promo.daily_quota !== null,
             daily_quota: String(promo.daily_quota ?? 100),
+            quota_unit: promo.quota_unit ?? 'portion',
             buy_qty: String(promo.buy_qty ?? 2),
             free_qty: String(promo.free_qty ?? 1),
             limit_per_order: promo.max_per_order !== null,
@@ -234,6 +239,7 @@ export default function PromosPage() {
             start_date: form.start_date,
             end_date: endDate,
             daily_quota: form.use_quota ? Number(form.daily_quota) || null : null,
+            quota_unit: form.quota_unit,
             buy_qty: form.type === 'buy_get' ? Number(form.buy_qty) : null,
             free_qty: form.type === 'buy_get' ? Number(form.free_qty) : null,
             max_per_order: form.type === 'buy_get' && form.limit_per_order ? Number(form.max_per_order) || 1 : null,
@@ -383,14 +389,16 @@ export default function PromosPage() {
                                 {promo.status === 'active' && (
                                     <div className="space-y-1.5">
                                         {promo.stores.map(s => {
-                                            const used = promo.today.find(t => t.store_id === s.id)?.units ?? 0;
+                                            const todayRow = promo.today.find(t => t.store_id === s.id);
+                                            // Kuota per nota dihitung dari jumlah nota, per porsi dari jumlah porsi.
+                                            const used = (promo.quota_unit === 'order' ? todayRow?.orders : todayRow?.units) ?? 0;
                                             const pct = promo.daily_quota ? Math.min(100, (used / promo.daily_quota) * 100) : 0;
                                             return (
                                                 <div key={s.id} className="text-xs">
                                                     <div className="flex justify-between">
                                                         <span className="text-muted-foreground">{promo.stores.length > 1 ? s.name : 'Hari ini'}</span>
                                                         <span className="font-medium tabular-nums">
-                                                            {used}{promo.daily_quota ? ` / ${promo.daily_quota}` : ''} porsi
+                                                            {used}{promo.daily_quota ? ` / ${promo.daily_quota}` : ''} {promo.daily_quota ? quotaUnitLabel(promo.quota_unit) : 'porsi'}
                                                         </span>
                                                     </div>
                                                     {promo.daily_quota && (
@@ -528,20 +536,40 @@ export default function PromosPage() {
                         <div className="rounded-lg border p-3 space-y-2">
                             <div className="flex items-center justify-between gap-3">
                                 <Label className="text-sm font-normal">
-                                    Batasi porsi per hari
+                                    Batasi kuota per hari
                                     <span className="block text-xs text-muted-foreground">
-                                        Mis. 100 porsi pertama setiap hari, dihitung per outlet. Setelah habis, harga kembali normal.
+                                        Mis. 100 porsi atau 100 pesanan pertama setiap hari, dihitung per outlet. Setelah habis, harga kembali normal.
                                     </span>
                                 </Label>
                                 <Switch checked={form.use_quota} onCheckedChange={v => setForm({ ...form, use_quota: v })} />
                             </div>
                             {form.use_quota && (
-                                <div className="flex items-center gap-2">
-                                    <Input type="number" min={1} className="w-28" value={form.daily_quota} onChange={e => setForm({ ...form, daily_quota: e.target.value })} />
-                                    <span className="text-sm text-muted-foreground">
-                                        porsi {form.type === 'buy_get' ? 'gratis ' : ''}per hari per outlet (gabungan semua menu promo)
-                                    </span>
-                                </div>
+                                <>
+                                    <div className="grid grid-cols-2 gap-2">
+                                        {([
+                                            ['portion', 'Per porsi', form.type === 'buy_get' ? 'Dihitung dari porsi gratis' : 'Dihitung dari porsi berharga promo'],
+                                            ['order', 'Per nota', 'Dihitung dari jumlah pesanan; semua porsi promo di nota itu ikut'],
+                                        ] as const).map(([value, title, desc]) => (
+                                            <button
+                                                key={value}
+                                                type="button"
+                                                onClick={() => setForm({ ...form, quota_unit: value })}
+                                                className={`text-left rounded-lg border p-2.5 transition-colors ${form.quota_unit === value ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'hover:bg-secondary/50'}`}
+                                            >
+                                                <p className="font-medium text-sm">{title}</p>
+                                                <p className="text-xs text-muted-foreground mt-0.5">{desc}</p>
+                                            </button>
+                                        ))}
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <Input type="number" min={1} className="w-28" value={form.daily_quota} onChange={e => setForm({ ...form, daily_quota: e.target.value })} />
+                                        <span className="text-sm text-muted-foreground">
+                                            {form.quota_unit === 'order'
+                                                ? 'nota pertama per hari per outlet'
+                                                : `porsi ${form.type === 'buy_get' ? 'gratis ' : ''}per hari per outlet (gabungan semua menu promo)`}
+                                        </span>
+                                    </div>
+                                </>
                             )}
                         </div>
 
