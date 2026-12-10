@@ -33,6 +33,7 @@ const TablesPage = lazy(() => import("./pages/TablesPage"));
 const ParkingPage = lazy(() => import("./pages/ParkingPage"));
 const MembersPage = lazy(() => import("./pages/MembersPage"));
 const PointRewardsPage = lazy(() => import("./pages/PointRewardsPage"));
+const PromosPage = lazy(() => import("./pages/PromosPage"));
 const AuditLogPage = lazy(() => import("./pages/AuditLogPage"));
 const OutletsPage = lazy(() => import("./pages/OutletsPage"));
 const StaffRolesPage = lazy(() => import("./pages/StaffRolesPage"));
@@ -129,6 +130,7 @@ const App = () => (
               <Route path="/stores-management" element={<ProtectedRoute><StoresManagementPage /></ProtectedRoute>} />
               <Route path="/members" element={<ProtectedRoute><MembersPage /></ProtectedRoute>} />
               <Route path="/point-rewards" element={<ProtectedRoute><PointRewardsPage /></ProtectedRoute>} />
+              <Route path="/promos" element={<ProtectedRoute><PromosPage /></ProtectedRoute>} />
               <Route path="/audit-logs" element={<ProtectedRoute><AuditLogPage /></ProtectedRoute>} />
               <Route path="/nota-pesanan" element={<ProtectedRoute><FeatureRoute features={["kitchen_queue"]}><FoodOrderReceiptPage /></FeatureRoute></ProtectedRoute>} />
               <Route path="*" element={<NotFound />} />

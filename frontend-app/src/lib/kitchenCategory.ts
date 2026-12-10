@@ -253,3 +253,26 @@ export function groupByKitchenCategoryName<T>(
         (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name),
     );
 }
+
+/**
+ * Kode singkat menu untuk nota dapur, dari inisial nama + varian.
+ * Contoh: "Bakso Biasa (Kuah Mercon)" → "BB -> Mercon", "Nasi Goreng" → "NG".
+ */
+export function generateKitchenCode(name: string): string {
+    const match = name.match(/^([^(]+)(?:\(([^)]+)\))?/);
+    if (!match) return name.substring(0, 3).toUpperCase();
+
+    const mainPart = match[1].trim();
+    const variantPart = match[2]?.trim();
+
+    const initials = mainPart.split(/\s+/).map(w => w[0]?.toUpperCase()).join('');
+
+    if (variantPart) {
+        // Buang awalan umum: "Kuah Mercon" → "Mercon".
+        const cleanVariant = variantPart.replace(/^(kuah|level|rasa)\s+/i, '');
+        const formattedVariant = cleanVariant.charAt(0).toUpperCase() + cleanVariant.slice(1);
+        return `${initials} -> ${formattedVariant}`;
+    }
+
+    return initials;
+}

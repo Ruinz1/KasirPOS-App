@@ -3,7 +3,7 @@ import {
   Building2, ClipboardList, History, ShoppingBag, CalendarClock, Table, ChefHat, GlassWater, Clock, Star,
   Gift, ScrollText, ParkingCircle, FileText, Boxes, KeyRound, Ticket, BadgeCheck, Wallet, UsersRound,
   Settings, type LucideIcon,
-  LayoutGrid, Receipt,
+  LayoutGrid, Receipt, BadgePercent,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
 import { FeatureKey, useBusiness } from '@/lib/business';
@@ -21,7 +21,7 @@ export const NAV_GROUPS: Array<{ key: NavGroupKey; label: string; icon: LucideIc
   { key: 'utama', label: 'Utama', icon: LayoutDashboard, description: 'Ringkasan usaha' },
   { key: 'kasir', label: 'Kasir', icon: ShoppingCart, description: 'Transaksi, meja, riwayat & shift kasir' },
   { key: 'antrian', label: 'Antrian', icon: ClipboardList, description: 'Antrian pesanan, dapur & nomor antrian' },
-  { key: 'pelanggan', label: 'Pelanggan', icon: Star, description: 'Member & reward poin' },
+  { key: 'pelanggan', label: 'Pelanggan', icon: Star, description: 'Member, reward poin & promo' },
   { key: 'produk', label: 'Produk & Stok', icon: Boxes, description: 'Menu/produk, inventori & belanja' },
   { key: 'laporan', label: 'Laporan & Keuangan', icon: Wallet, description: 'Laporan penjualan, modal & audit' },
   { key: 'karyawan', label: 'Karyawan', icon: UsersRound, description: 'Data karyawan, cuti & hak akses' },
@@ -57,6 +57,7 @@ export const ALL_MENU_ITEMS: MenuEntry[] = [
 
   { icon: Star, label: 'Member', path: '/members', group: 'pelanggan', permission: 'manage_orders', features: ['members'] },
   { icon: Gift, label: 'Reward Poin', path: '/point-rewards', group: 'pelanggan', permission: 'manage_orders', features: ['members'] },
+  { icon: BadgePercent, label: 'Promo', path: '/promos', group: 'pelanggan', permission: 'manage_menu' },
 
   { icon: Coffee, label: 'Menu', path: '/menu', group: 'produk', permission: 'view_menu', features: ['recipes'] },
   { icon: Boxes, label: 'Produk & Stok', path: '/products', group: 'produk', permission: 'view_menu' },
@@ -116,6 +117,8 @@ export function useVisibleMenuItems(): MenuEntry[] {
       if (isOwner) return true; // owner: semua fitur outlet
       if (item.path === '/employees') return hasPermission('manage_employees') || hasPermission('view_employees');
       if (item.path === '/menu' || item.path === '/products') return hasPermission('view_menu') || hasPermission('manage_menu');
+      // Promo mengubah harga jual → butuh izin Kelola Menu & Harga.
+      if (item.path === '/promos') return isAdmin || hasPermission('manage_menu');
       if (item.group === 'pelanggan') return isAdmin || hasPermission('manage_orders');
       return hasPermission(item.permission);
     })

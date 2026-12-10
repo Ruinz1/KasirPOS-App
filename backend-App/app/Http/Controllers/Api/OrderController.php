@@ -12,6 +12,9 @@ use App\Models\Member;
 use App\Models\Table;
 use App\Models\Store;
 use App\Models\OrderItemBatch;
+use App\Models\OrderPromo;
+use App\Models\Promo;
+use App\Services\PromoEngine;
 use App\Jobs\SendOrderPointsWhatsAppJob;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -285,6 +288,80 @@ class OrderController extends Controller
     }
 
     /**
+     * Terapkan promo ke item payload. Mengembalikan [item terpecah, hasil engine].
+     * Item yang hanya sebagian porsinya kena promo dipecah jadi beberapa baris,
+     * masing-masing membawa `_promo` (harga promo, nama, harga normal).
+     */
+    private function applyPromos(
+        $storeId,
+        array $items,
+        array $manualPromoIds,
+        \Carbon\CarbonInterface $at,
+        ?int $excludeOrderId = null,
+        bool $autoOnly = false,
+    ): array {
+        if (!$storeId) {
+            return [$items, null];
+        }
+
+        $result = app(PromoEngine::class)->evaluate(
+            (int) $storeId,
+            PromoEngine::linesFromItems($items),
+            $manualPromoIds,
+            $at,
+            $excludeOrderId,
+            true,
+            $autoOnly,
+        );
+
+        return [PromoEngine::expandItems($items, $result), $result];
+    }
+
+    /**
+     * Catat promo yang dipakai pesanan (jejak audit). Promo manual menyimpan
+     * kasir yang mengecek syaratnya; saat edit, pemeriksa lama dipertahankan.
+     *
+     * @param  array<int, string|null>  $references  promo_id => catatan bukti
+     */
+    private function recordOrderPromos(
+        Order $order,
+        ?array $result,
+        array $references,
+        int $userId,
+        ?\Illuminate\Support\Collection $previous = null,
+        bool $append = false,
+    ): void {
+        if (!$append) {
+            $order->orderPromos()->delete();
+        }
+
+        foreach ($result['applied'] ?? [] as $applied) {
+            if ($append) {
+                $existing = $order->orderPromos()->where('promo_id', $applied['promo_id'])->first();
+                if ($existing) {
+                    $existing->units += $applied['units'];
+                    $existing->discount_amount = (float) $existing->discount_amount + $applied['discount'];
+                    $existing->save();
+                    continue;
+                }
+            }
+
+            $isManual = $applied['apply_mode'] === Promo::MODE_MANUAL;
+            $prev = $previous?->firstWhere('promo_id', $applied['promo_id']);
+
+            OrderPromo::create([
+                'order_id' => $order->id,
+                'promo_id' => $applied['promo_id'],
+                'promo_name' => $applied['name'],
+                'units' => $applied['units'],
+                'discount_amount' => $applied['discount'],
+                'verified_by' => $isManual ? ($prev->verified_by ?? $userId) : null,
+                'reference' => $references[$applied['promo_id']] ?? $prev?->reference,
+            ]);
+        }
+    }
+
+    /**
      * Store a newly created order
      */
     public function store(Request $request)
@@ -334,6 +411,10 @@ class OrderController extends Controller
             'parking.*.vehicle_type' => 'required|in:motor,mobil',
             'parking.*.is_ojol' => 'nullable|boolean',
             'parking.*.plate_number' => 'nullable|string|max:20',
+            // Promo manual yang dipilih kasir setelah mengecek syaratnya
+            'promos' => 'nullable|array|max:10',
+            'promos.*.id' => 'required|integer',
+            'promos.*.reference' => 'nullable|string|max:100',
         ]);
 
         // Tentukan sumber bon & jam transaksi aslinya.
@@ -455,10 +536,19 @@ class OrderController extends Controller
                     ->update(['order_id' => $order->id]);
             }
 
+            // Promo: item dipecah sesuai harga promo. Baris promo dikunci selama
+            // transaksi supaya dua kasir tidak memakai sisa kuota harian yang sama.
+            [$orderItems, $promoResult] = $this->applyPromos(
+                $storeId,
+                $validated['items'],
+                array_column($validated['promos'] ?? [], 'id'),
+                ($occurredAt ?? now())->copy(),
+            );
+
             $total = 0;
             $cogs = 0;
 
-            foreach ($validated['items'] as $item) {
+            foreach ($orderItems as $item) {
                 $menuItem = MenuItem::with(['menuIngredients.inventoryItem', 'parent'])->findOrFail($item['menu_item_id']);
                 
                 // Determine target item for stock (Self or Parent)
@@ -483,6 +573,12 @@ class OrderController extends Controller
                 $additionalPrice = isset($item['additional_price']) ? (float)$item['additional_price'] : 0;
                 $finalPrice = $discountedPrice + $additionalPrice;
 
+                // Harga promo (lihat PromoEngine) menggantikan harga normal porsi ini.
+                $promoSplit = $item['_promo'] ?? null;
+                if ($promoSplit) {
+                    $finalPrice = (float) $promoSplit['price'];
+                }
+
                 // Item bonus tukar poin: gratis (harga 0), hanya sah bila ada member yang menukar poin.
                 $isBonus = !empty($item['is_bonus']);
                 if ($isBonus) {
@@ -497,6 +593,9 @@ class OrderController extends Controller
                     'menu_item_id' => $menuItem->id,
                     'quantity' => $item['quantity'],
                     'price' => $finalPrice, // Use final price with variants
+                    'promo_id' => $promoSplit['promo_id'] ?? null,
+                    'promo_name' => $promoSplit['promo_name'] ?? null,
+                    'original_price' => $promoSplit['original_price'] ?? null,
                     'note' => $item['note'] ?? null,
                     'is_takeaway' => $item['is_takeaway'] ?? false,
                     'variant_stock_deduction' => isset($item['variant_stock_deduction']) ? (float)$item['variant_stock_deduction'] : 1.0,
@@ -560,6 +659,7 @@ class OrderController extends Controller
             // Pajak bukan pendapatan toko (titipan untuk negara), jadi laba dihitung
             // dari nilai sebelum pajak.
             $order->profit = $subtotal - $cogs;
+            $order->promo_discount = $promoResult['discount'] ?? 0;
 
             // Set paid_amount and change_amount based on payment method
             // Catatan: semua perhitungan pembayaran memakai $grandTotal (sudah termasuk pajak).
@@ -586,6 +686,13 @@ class OrderController extends Controller
             
             
             $order->save();
+
+            $this->recordOrderPromos(
+                $order,
+                $promoResult,
+                collect($validated['promos'] ?? [])->pluck('reference', 'id')->all(),
+                $request->user()->id,
+            );
 
             // Assign meja untuk dine-in sesuai pilihan meja di form kasir, baik pesanan sudah
             // lunas maupun bayar nanti. Untuk pesanan bayar nanti, meja ditandai terisi sekarang
@@ -885,6 +992,9 @@ class OrderController extends Controller
             // Riwayat edit bon
             'edit_reason' => 'nullable|string|max:255',
             'edit_source' => 'nullable|string|max:30',
+            'promos' => 'nullable|array|max:10',
+            'promos.*.id' => 'required|integer',
+            'promos.*.reference' => 'nullable|string|max:100',
         ]);
 
         $editSnapshot = \App\Services\OrderEditRecorder::snapshot($order);
@@ -900,11 +1010,25 @@ class OrderController extends Controller
             // Delete old items
             $order->items()->delete();
 
+            // Promo dihitung ulang di hari pesanan dibuat. Promo manual tetap
+            // dipakai kecuali kasir mengirim pilihan promo baru.
+            $previousPromos = $order->orderPromos()->get();
+            $manualPromoIds = array_key_exists('promos', $validated)
+                ? array_column($validated['promos'] ?? [], 'id')
+                : $previousPromos->whereNotNull('verified_by')->pluck('promo_id')->filter()->values()->all();
+            [$orderItems, $promoResult] = $this->applyPromos(
+                $order->store_id,
+                $validated['items'],
+                $manualPromoIds,
+                $order->created_at->copy(),
+                $order->id,
+            );
+
             // Insert new items and deduct stock
             $total = 0;
             $cogs = 0;
 
-            foreach ($validated['items'] as $item) {
+            foreach ($orderItems as $item) {
                 $menuItem = MenuItem::with(['menuIngredients.inventoryItem', 'parent'])->findOrFail($item['menu_item_id']);
                 
                 // Determine target item for stock (Self or Parent)
@@ -927,6 +1051,12 @@ class OrderController extends Controller
                 $additionalPrice = isset($item['additional_price']) ? (float)$item['additional_price'] : 0;
                 $finalPrice = $discountedPrice + $additionalPrice;
 
+                // Harga promo (lihat PromoEngine) menggantikan harga normal porsi ini.
+                $promoSplit = $item['_promo'] ?? null;
+                if ($promoSplit) {
+                    $finalPrice = (float) $promoSplit['price'];
+                }
+
                 // Pertahankan harga 0 untuk item bonus tukar poin milik pesanan ini.
                 if (!empty($item['is_bonus']) && (int)$order->points_redeemed > 0) {
                     $finalPrice = 0;
@@ -944,6 +1074,9 @@ class OrderController extends Controller
                     'note' => $item['note'] ?? null,
                     'is_takeaway' => $item['is_takeaway'] ?? false,
                     'is_addon' => !empty($itemBatchId),
+                    'promo_id' => $promoSplit['promo_id'] ?? null,
+                    'promo_name' => $promoSplit['promo_name'] ?? null,
+                    'original_price' => $promoSplit['original_price'] ?? null,
                     'batch_id' => $itemBatchId,
                     'variant_stock_deduction' => isset($item['variant_stock_deduction']) ? (float)$item['variant_stock_deduction'] : 1.0,
                     'ingredient_deductions' => $menuItem->uses_ingredients ? $ingredientResult['deductions'] : null,
@@ -983,6 +1116,7 @@ class OrderController extends Controller
             $order->total = $grandTotal;
             $order->cogs = $cogs;
             $order->profit = $subtotal - $cogs;
+            $order->promo_discount = $promoResult['discount'] ?? 0;
             if (isset($validated['customer_name'])) $order->customer_name = $validated['customer_name'];
             if (isset($validated['order_type'])) $order->order_type = $validated['order_type'];
 
@@ -1007,6 +1141,14 @@ class OrderController extends Controller
             }
 
             $order->save();
+
+            $this->recordOrderPromos(
+                $order,
+                $promoResult,
+                collect($validated['promos'] ?? [])->pluck('reference', 'id')->all(),
+                $request->user()->id,
+                $previousPromos,
+            );
 
             // Batch tanpa item tersisa akan tampil sebagai kartu kosong di antrian — hapus.
             $order->batches()->doesntHave('items')->delete();
@@ -1080,7 +1222,18 @@ class OrderController extends Controller
                 'drink_queue_status' => 'pending',
             ]);
 
-            foreach ($validated['items'] as $item) {
+            // Item tambahan ikut promo otomatis (mis. harga pembukaan selama kuota
+            // masih ada). Promo manual tidak dihitung ulang di sini.
+            [$orderItems, $promoResult] = $this->applyPromos(
+                $order->store_id,
+                $validated['items'],
+                [],
+                $order->created_at->copy(),
+                null,
+                true,
+            );
+
+            foreach ($orderItems as $item) {
                 $menuItem = MenuItem::with(['menuIngredients.inventoryItem', 'parent'])->findOrFail($item['menu_item_id']);
                 
                 // Determine target item for stock
@@ -1103,6 +1256,12 @@ class OrderController extends Controller
                 $additionalPrice = isset($item['additional_price']) ? (float)$item['additional_price'] : 0;
                 $finalPrice = $discountedPrice + $additionalPrice;
 
+                // Harga promo (lihat PromoEngine) menggantikan harga normal porsi ini.
+                $promoSplit = $item['_promo'] ?? null;
+                if ($promoSplit) {
+                    $finalPrice = (float) $promoSplit['price'];
+                }
+
                 $orderItem = OrderItem::create([
                     'order_id' => $order->id,
                     'menu_item_id' => $menuItem->id,
@@ -1111,6 +1270,9 @@ class OrderController extends Controller
                     'note' => $item['note'] ?? null,
                     'is_takeaway' => $item['is_takeaway'] ?? false,
                     'is_addon' => true, // Mark as add-on
+                    'promo_id' => $promoSplit['promo_id'] ?? null,
+                    'promo_name' => $promoSplit['promo_name'] ?? null,
+                    'original_price' => $promoSplit['original_price'] ?? null,
                     'batch_id' => $batch->id,
                     'variant_stock_deduction' => isset($item['variant_stock_deduction']) ? (float)$item['variant_stock_deduction'] : 1.0,
                     'ingredient_deductions' => $menuItem->uses_ingredients ? $ingredientResult['deductions'] : null,
@@ -1181,6 +1343,8 @@ class OrderController extends Controller
             }
 
             $order->profit = (float)$order->subtotal - $cogs;
+            $order->promo_discount = (float) $order->promo_discount + ($promoResult['discount'] ?? 0);
+            $this->recordOrderPromos($order, $promoResult, [], $request->user()->id, null, true);
 
             $order->save();
             DB::commit();

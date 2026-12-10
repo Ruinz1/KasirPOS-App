@@ -20,6 +20,30 @@ export function ReceiptParking({ order }: { order: { parking_fee?: number; parki
   );
 }
 
+/** Label promo di bawah nama item struk, mis. "Promo Pembukaan (normal Rp20.000)". */
+export function ReceiptItemPromo({ item }: { item: { promo_name?: string | null; original_price?: number | string | null; price?: number | string } }) {
+  if (!item.promo_name) return null;
+  const original = Number(item.original_price ?? 0);
+  return (
+    <div className="text-[9px] font-semibold">
+      * {item.promo_name}
+      {original > Number(item.price ?? 0) && <span className="font-normal"> (normal {formatCurrency(original)})</span>}
+    </div>
+  );
+}
+
+/** Baris total hemat promo di struk. */
+export function ReceiptPromoSavings({ order }: { order: { promo_discount?: number | string | null } }) {
+  const discount = Number(order.promo_discount ?? 0);
+  if (discount <= 0) return null;
+  return (
+    <div className="flex justify-between font-semibold">
+      <span>Hemat Promo</span>
+      <span>-{formatCurrency(discount)}</span>
+    </div>
+  );
+}
+
 /** Rincian bayar per orang di struk. */
 export function ReceiptPayers({
   order,

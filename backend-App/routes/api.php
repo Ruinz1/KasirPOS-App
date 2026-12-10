@@ -244,6 +244,16 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::post('/push/subscribe', [\App\Http\Controllers\PushSubscriptionController::class, 'subscribe'])->middleware('throttle:20,1');
     Route::post('/push/unsubscribe', [\App\Http\Controllers\PushSubscriptionController::class, 'unsubscribe']);
     Route::post('/push/test', [\App\Http\Controllers\PushSubscriptionController::class, 'test'])->middleware('throttle:5,1');
+    // Promo: kelola (owner / izin Kelola Menu) + promo aktif & preview harga untuk kasir
+    Route::get('/promos/active', [\App\Http\Controllers\Api\PromoController::class, 'active']);
+    Route::post('/promos/preview', [\App\Http\Controllers\Api\PromoController::class, 'preview'])->middleware('throttle:240,1');
+    Route::get('/promos/options', [\App\Http\Controllers\Api\PromoController::class, 'options']);
+    Route::get('/promos', [\App\Http\Controllers\Api\PromoController::class, 'index']);
+    Route::post('/promos', [\App\Http\Controllers\Api\PromoController::class, 'store']);
+    Route::put('/promos/{promo}', [\App\Http\Controllers\Api\PromoController::class, 'update']);
+    Route::delete('/promos/{promo}', [\App\Http\Controllers\Api\PromoController::class, 'destroy']);
+    Route::get('/qz/certificate', [\App\Http\Controllers\Api\QzController::class, 'certificate']);
+    Route::post('/qz/sign', [\App\Http\Controllers\Api\QzController::class, 'sign'])->middleware('throttle:120,1');
     Route::get('/notifications', [\App\Http\Controllers\AppNotificationController::class, 'index']);
     Route::post('/notifications/read-all', [\App\Http\Controllers\AppNotificationController::class, 'readAll']);
     Route::post('/notifications/{id}/read', [\App\Http\Controllers\AppNotificationController::class, 'read']);

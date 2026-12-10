@@ -12,6 +12,9 @@ class OrderItem extends Model
         'menu_item_id',
         'quantity',
         'price',
+        'promo_id',
+        'promo_name',
+        'original_price',
         'note',
         'is_takeaway',
         'is_addon',
@@ -22,6 +25,7 @@ class OrderItem extends Model
 
     protected $casts = [
         'price' => 'decimal:2',
+        'original_price' => 'decimal:2',
         'is_takeaway' => 'boolean',
         'is_addon' => 'boolean',
         'variant_stock_deduction' => 'float',

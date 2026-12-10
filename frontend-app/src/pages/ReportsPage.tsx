@@ -1,4 +1,4 @@
-import { ReceiptParking, ReceiptPayers } from '@/components/pos/ReceiptExtras';
+import { ReceiptParking, ReceiptPayers, ReceiptItemPromo, ReceiptPromoSavings } from '@/components/pos/ReceiptExtras';
 import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { EditedBadge, OrderEditHistoryDialog } from '@/components/OrderEditHistoryDialog';
 import { EntrySourceBadge, ENTRY_SOURCE_LABEL, entrySourceDetail } from '@/components/EntrySourceBadge';
@@ -11,7 +11,10 @@ import { useAuth } from '@/hooks/useAuth';
 import api from '@/lib/api';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { formatCurrency, receiptTaxLabel } from '@/utils/calculations';
-import { groupByKitchenCategory, groupByKitchenCategoryName, shouldShowGroups, kitchenColorClasses } from '@/lib/kitchenCategory';
+import { groupByKitchenCategory, groupByKitchenCategoryName, shouldShowGroups, kitchenColorClasses, generateKitchenCode } from '@/lib/kitchenCategory';
+import { KitchenPrinterSettings } from '@/components/pos/KitchenPrinterSettings';
+import { loadKitchenPrinterConfig } from '@/lib/kitchenPrinterMap';
+import { kitchenOrderInfo, printKitchenViaQz } from '@/lib/kitchenQzPrint';
 import { storageUrl } from '@/lib/utils';
 import { StatCardsSkeleton, TableSkeleton } from '@/components/skeletons';
 import { Badge } from '@/components/ui/badge';
@@ -124,27 +127,8 @@ export default function ReportsPage() {
   // Nota dapur bisa dicetak per bagian: 'all' = semua, 'kc-<id>' = satu kategori,
   // 'ungrouped' = item tanpa kategori. Dipakai bersama oleh preview & hasil cetak.
   const [kitchenPrintFilter, setKitchenPrintFilter] = useState<string>('all');
-
-  const generateKitchenCode = (name: string) => {
-    // Split main part and variant part
-    const match = name.match(/^([^(]+)(?:\(([^)]+)\))?/);
-    if (!match) return name.substring(0, 3).toUpperCase();
-
-    const mainPart = match[1].trim();
-    const variantPart = match[2]?.trim();
-
-    // Initials: "Bakso Biasa" -> "BB"
-    const initials = mainPart.split(/\s+/).map(w => w[0]?.toUpperCase()).join('');
-
-    if (variantPart) {
-      // Clean prefixes
-      const cleanVariant = variantPart.replace(/^(kuah|level|rasa)\s+/i, '');
-      const formattedVariant = cleanVariant.charAt(0).toUpperCase() + cleanVariant.slice(1);
-      return `${initials} -> ${formattedVariant}`;
-    }
-
-    return initials;
-  };
+  const [showKitchenPrinterSettings, setShowKitchenPrinterSettings] = useState(false);
+  const [kitchenPrinterEnabled, setKitchenPrinterEnabled] = useState(false);
 
   const navigate = useNavigate();
 
@@ -542,12 +526,33 @@ export default function ReportsPage() {
   /** Kategori yang masuk bagian terpilih, sebagai keterangan di kepala nota. */
   const kitchenFilterCategories = kitchenSelectedGroup?.categoryNames ?? [];
 
-  const handlePrint = () => {
+  /**
+   * Pengaturan printer dapur memakai id toko pesanan — sama dengan kunci di
+   * halaman Kasir, jadi pemetaan printer yang diatur di Kasir langsung berlaku.
+   */
+  const printerStoreKey = String(selectedOrder?.store_id ?? user?.store_id ?? '');
+  useEffect(() => {
+    setKitchenPrinterEnabled(loadKitchenPrinterConfig(printerStoreKey).enabled);
+  }, [printerStoreKey]);
+
+  /** Cetak nota dapur lewat QZ Tray (tiap bagian ke printernya). false = pakai browser. */
+  const printKitchenQz = (items: any[]) => {
+    if (!selectedOrder) return Promise.resolve(false);
+    return printKitchenViaQz({
+      storeKey: printerStoreKey,
+      items,
+      info: kitchenOrderInfo(selectedOrder, { cashierName: selectedOrder.user?.name }),
+      browserFallback: printGroupsViaBrowser,
+    });
+  };
+
+  const handlePrint = async () => {
     // Cegah nota kosong tercetak bila bagian yang dipilih tidak punya item.
     if (receiptMode === 'kitchen' && kitchenItemsToPrint.length === 0) {
       toast.error('Tidak ada item di bagian ini untuk dicetak');
       return;
     }
+    if (receiptMode === 'kitchen' && await printKitchenQz(kitchenItemsToPrint)) return;
     window.print();
   };
 
@@ -560,9 +565,14 @@ export default function ReportsPage() {
     const groups = kitchenReceiptGroups;
     if (groups.length === 0) return;
 
-    for (const group of groups) {
-      if (group.items.length === 0) continue;
-      setKitchenPrintFilter(group.key);
+    if (await printKitchenQz(kitchenReceiptItems)) return;
+    await printGroupsViaBrowser(groups.filter(g => g.items.length > 0).map(g => g.key));
+  };
+
+  /** Cetak bagian-bagian dapur tertentu lewat dialog print browser, satu per satu. */
+  const printGroupsViaBrowser = async (groupKeys: string[]) => {
+    for (const key of groupKeys) {
+      setKitchenPrintFilter(key);
       await new Promise(resolve => setTimeout(resolve, 350));
       window.print();
       await new Promise(resolve => setTimeout(resolve, 700));
@@ -2989,6 +2999,7 @@ export default function ReportsPage() {
                                 {item.is_takeaway && <span className="text-[9px] uppercase font-normal border border-black px-0.5 rounded-sm">Bungkus</span>}
                               </div>
                               {item.note && <div className="italic text-[9px] mb-0.5">- {item.note}</div>}
+                              <ReceiptItemPromo item={item} />
                               {(() => {
                                 // Tampilkan harga per item sudah termasuk pajak, supaya
                                 // pelanggan tidak bingung kenapa TOTAL lebih besar dari
@@ -3010,6 +3021,7 @@ export default function ReportsPage() {
                       {/* Totals */}
                       <div className="mb-2 text-[10px] space-y-0.5">
                         {<ReceiptParking order={selectedOrder as any} />}
+                        <ReceiptPromoSavings order={selectedOrder as any} />
                         {(selectedOrder as any).order_type === 'delivery' && (selectedOrder as any).delivery_fee > 0 && (
                           <>
                             {(selectedOrder as any).customer_address && (
@@ -3108,6 +3120,15 @@ export default function ReportsPage() {
                   Cetak Terpisah ({kitchenReceiptGroups.length} bagian)
                 </button>
               )}
+              {receiptMode === 'kitchen' && (
+                <button
+                  className="w-full flex items-center justify-center gap-1.5 text-xs text-muted-foreground hover:text-foreground py-1"
+                  onClick={() => setShowKitchenPrinterSettings(true)}
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  {kitchenPrinterEnabled ? 'Printer dapur: QZ Tray aktif · Atur' : 'Atur printer per bagian dapur (QZ Tray)'}
+                </button>
+              )}
               <div className="flex gap-3">
                 <button
                   className="btn-outline flex-1"
@@ -3129,6 +3150,14 @@ export default function ReportsPage() {
             </div>
           </DialogContent>
         </Dialog>
+
+        <KitchenPrinterSettings
+          open={showKitchenPrinterSettings}
+          onOpenChange={setShowKitchenPrinterSettings}
+          storeKey={printerStoreKey}
+          storeIdParam={isAdmin() && selectedOrder?.store_id ? String(selectedOrder.store_id) : null}
+          onSaved={(cfg) => setKitchenPrinterEnabled(cfg.enabled)}
+        />
 
         {/* Cancel Order Confirmation Dialog */}
         <Dialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>
@@ -3454,6 +3483,7 @@ export default function ReportsPage() {
                       {item.is_takeaway && <span className="text-[9px] uppercase font-normal border border-black px-0.5 rounded-sm">Bungkus</span>}
                     </div>
                     {item.note && <div className="italic text-[9px] mb-0.5">- {item.note}</div>}
+                    <ReceiptItemPromo item={item} />
                     {(() => {
                       const pct = Number((selectedOrder as any).tax_percentage ?? 0);
                       const line = item.quantity * item.price;
@@ -3470,6 +3500,7 @@ export default function ReportsPage() {
 
               <div className="mb-2 text-[10px] space-y-0.5">
                 {<ReceiptParking order={selectedOrder as any} />}
+                <ReceiptPromoSavings order={selectedOrder as any} />
                         {(selectedOrder as any).order_type === 'delivery' && (selectedOrder as any).delivery_fee > 0 && (
                   <>
                     {(selectedOrder as any).customer_address && (

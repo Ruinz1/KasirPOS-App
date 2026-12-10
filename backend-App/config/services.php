@@ -61,4 +61,11 @@ return [
         ],
     ],
 
+    // QZ Tray (cetak nota dapur langsung ke printer di laptop kasir).
+    // Path relatif ke storage/app. Kosong = QZ Tray tetap jalan, tapi minta "Allow".
+    'qz' => [
+        'certificate' => env('QZ_CERT_PATH', 'qz/digital-certificate.txt'),
+        'private_key' => env('QZ_PRIVATE_KEY_PATH', 'qz/private-key.pem'),
+    ],
+
 ];

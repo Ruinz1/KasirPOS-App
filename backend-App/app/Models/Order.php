@@ -23,6 +23,7 @@ class Order extends Model
         'points_redeemed',
         'total',
         'subtotal',
+        'promo_discount',
         'tax_percentage',
         'tax_amount',
         'tax_inclusive',
@@ -68,6 +69,7 @@ class Order extends Model
         'last_edited_at' => 'datetime',
         'payment_proof' => 'array',
         'subtotal' => 'float',
+        'promo_discount' => 'float',
         'tax_percentage' => 'float',
         'tax_amount' => 'float',
         'tax_inclusive' => 'boolean',
@@ -123,6 +125,12 @@ class Order extends Model
     }
 
     /** Pembayaran per orang (bayar per menu). */
+    /** Promo yang dipakai pesanan ini (jejak audit). */
+    public function orderPromos(): HasMany
+    {
+        return $this->hasMany(OrderPromo::class);
+    }
+
     public function payments(): HasMany
     {
         return $this->hasMany(OrderPayment::class)->orderBy('id');

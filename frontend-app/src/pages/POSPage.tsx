@@ -3,7 +3,7 @@ import { useAuth } from '@/hooks/useAuth';
 import api from '@/lib/api';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { formatCurrency, receiptTaxLabel } from '@/utils/calculations';
-import { groupByKitchenCategory, groupByKitchenCategoryName, shouldShowGroups, kitchenColorClasses } from '@/lib/kitchenCategory';
+import { groupByKitchenCategory, groupByKitchenCategoryName, shouldShowGroups, kitchenColorClasses, generateKitchenCode } from '@/lib/kitchenCategory';
 import { useLocation } from 'react-router-dom';
 import { useBusiness } from '@/lib/business';
 import { getPosProfile, daysToExpiry } from '@/lib/posProfile';
@@ -17,7 +17,7 @@ import { ShiftChip, ShiftChangeoverBanner } from '@/components/shift/ShiftBanner
 import { ParkingPicker } from '@/components/pos/ParkingPicker';
 import { OrderParkingDialog } from '@/components/pos/OrderParkingDialog';
 import { SplitPerItemDialog } from '@/components/pos/SplitPerItemDialog';
-import { ReceiptParking, ReceiptPayers } from '@/components/pos/ReceiptExtras';
+import { ReceiptParking, ReceiptPayers, ReceiptItemPromo, ReceiptPromoSavings } from '@/components/pos/ReceiptExtras';
 import { type ParkingVehicle, parkingTotal, summarizeVehiclesText } from '@/lib/parking';
 import { SquareParking, Users } from 'lucide-react';
 import { NotebookPen } from 'lucide-react';
@@ -61,8 +61,14 @@ import type { Member, PointReward } from '@/types/member';
 import { queueOfflineOrder, isNetworkError } from '@/lib/offlineOrders';
 import { pollWaStatus } from '@/lib/pollWaStatus';
 import { useOfflineSync } from '@/hooks/useOfflineSync';
-import { WifiOff, RefreshCw, Truck, Receipt, ChefHat } from 'lucide-react';
+import { WifiOff, RefreshCw, Truck, Receipt, ChefHat, BadgePercent, X } from 'lucide-react';
 import { DeliveryLocationPicker } from '@/components/pos/DeliveryLocationPicker';
+import { KitchenPrinterSettings } from '@/components/pos/KitchenPrinterSettings';
+import { PromoPickerDialog } from '@/components/pos/PromoPickerDialog';
+import { usePromoCart } from '@/hooks/usePromoCart';
+import type { SelectedPromo } from '@/lib/promo';
+import { loadKitchenPrinterConfig, type KitchenPrinterConfig } from '@/lib/kitchenPrinterMap';
+import { kitchenOrderInfo, printKitchenViaQz as printKitchenTicketsViaQz } from '@/lib/kitchenQzPrint';
 
 
 
@@ -257,6 +263,15 @@ export default function POSPage() {
   // 'ungrouped' = item tanpa kategori. Dipakai bersama oleh preview & hasil cetak.
   const [kitchenPrintFilter, setKitchenPrintFilter] = useState<string>('all');
   const [addedItemsForPrint, setAddedItemsForPrint] = useState<any[]>([]); // For printing only added items
+  // Printer dapur via QZ Tray: tiap bagian dapur dikirim ke printernya sendiri.
+  // Pengaturannya per laptop (localStorage), dikunci per toko.
+  const printerStoreKey = isAdmin() ? selectedStoreId : String(user?.store_id ?? '');
+  const [kitchenPrinterConfig, setKitchenPrinterConfig] = useState<KitchenPrinterConfig>(() =>
+    loadKitchenPrinterConfig(printerStoreKey));
+  const [showKitchenPrinterSettings, setShowKitchenPrinterSettings] = useState(false);
+  useEffect(() => {
+    setKitchenPrinterConfig(loadKitchenPrinterConfig(printerStoreKey));
+  }, [printerStoreKey]);
   const [currentTime, setCurrentTime] = useState(new Date());
 
   // Table Management States
@@ -279,29 +294,6 @@ export default function POSPage() {
     distance_km: number;
     delivery_fee: number;
   } | null>(null);
-
-  const generateKitchenCode = (name: string) => {
-    // Split main part and variant part
-    // Example: "Bakso Biasa (Kuah Mercon)" -> Main: "Bakso Biasa", Variant: "Kuah Mercon"
-    const match = name.match(/^([^(]+)(?:\(([^)]+)\))?/);
-    if (!match) return name.substring(0, 3).toUpperCase();
-
-    const mainPart = match[1].trim();
-    const variantPart = match[2]?.trim();
-
-    // Initials: "Bakso Biasa" -> "BB"
-    const initials = mainPart.split(/\s+/).map(w => w[0]?.toUpperCase()).join('');
-
-    if (variantPart) {
-      // Clean prefixes: remove "Kuah", "Level", "Rasa"
-      const cleanVariant = variantPart.replace(/^(kuah|level|rasa)\s+/i, '');
-      // Format: "Mercon"
-      const formattedVariant = cleanVariant.charAt(0).toUpperCase() + cleanVariant.slice(1);
-      return `${initials} -> ${formattedVariant}`;
-    }
-
-    return initials;
-  };
 
   useEffect(() => {
     if (location.state?.editOrder) {
@@ -956,6 +948,7 @@ export default function POSPage() {
     setQueueTicketCode(null);
     setCart([]);
     setCartOpen(false); // Mobile: kembali ke tampilan menu setelah keranjang dikosongkan
+    setSelectedPromos([]);
     setCustomerName('');
     setSelectedMember(null);
     setSelectedReward(null);
@@ -975,11 +968,40 @@ export default function POSPage() {
     return price;
   };
 
-  const cartItemsTotal = cart.reduce((sum, item) => {
-    if (item.is_bonus) return sum; // bonus tukar poin = gratis, tidak menambah tagihan
-    const basePrice = getDiscountedPrice(item.menuItem);
-    const variantPrice = Number(item.variant_price || 0);
-    return sum + ((basePrice + variantPrice) * item.quantity);
+  // ── Promo ──
+  // Harga promo dihitung server (PromoEngine) lewat /promos/preview supaya angka
+  // keranjang = angka nota. Promo manual (mis. Beli 2 Gratis 1 setelah cek IG)
+  // dipilih kasir; edit pesanan memakai promo yang sudah dipakai pesanan itu.
+  const [selectedPromos, setSelectedPromos] = useState<SelectedPromo[]>([]);
+  const [showPromoPicker, setShowPromoPicker] = useState(false);
+  const promo = usePromoCart({
+    storeId: isAdmin() ? (selectedStoreId || null) : null,
+    ready: !authLoading && !!user && (!isAdmin() || !!selectedStoreId),
+    items: cart.map(c => ({
+      menu_item_id: c.menuItem.id,
+      quantity: c.quantity,
+      additional_price: c.is_bonus ? 0 : Number(c.variant_price || 0),
+      is_bonus: !!c.is_bonus,
+    })),
+    orderId: editingOrderId ?? addToOrderId ?? null,
+    autoOnly: !!addToOrderId,
+    promoIds: editingOrderId ? undefined : (addToOrderId ? [] : selectedPromos.map(p => p.id)),
+  });
+
+  /** Total satu baris keranjang, memakai harga promo bila ada. */
+  const cartLineTotal = (item: CartItem, index: number) => {
+    if (item.is_bonus) return 0; // bonus tukar poin = gratis, tidak menambah tagihan
+    const splits = promo.splitsFor(index, item.menuItem.id, item.quantity);
+    if (splits) return splits.reduce((n, sp) => n + sp.price * sp.quantity, 0);
+    return (getDiscountedPrice(item.menuItem) + Number(item.variant_price || 0)) * item.quantity;
+  };
+
+  const cartItemsTotal = cart.reduce((sum, item, index) => sum + cartLineTotal(item, index), 0);
+  /** Potongan promo di keranjang (untuk ditampilkan). */
+  const cartPromoDiscount = cart.reduce((sum, item, index) => {
+    if (item.is_bonus) return sum;
+    const splits = promo.splitsFor(index, item.menuItem.id, item.quantity);
+    return sum + (splits ?? []).reduce((n, sp) => n + (sp.original_price - sp.price) * sp.quantity, 0);
   }, 0);
   // Nilai kotor keranjang = sejumlah harga menu (+ongkir), apa adanya.
   const cartGross = cartItemsTotal + (orderType === 'delivery' && deliveryInfo ? deliveryInfo.delivery_fee : 0);
@@ -1064,8 +1086,8 @@ export default function POSPage() {
           <p class="mb-3 font-semibold text-gray-700 dark:text-gray-300">Mohon cek kembali pesanan:</p>
           <div class="max-h-[40vh] overflow-y-auto mb-4 border rounded-md p-2 bg-gray-50 dark:bg-gray-800">
             <ul class="space-y-2 text-sm text-gray-700 dark:text-gray-300">
-              ${cart.map(item => {
-        const itemPrice = item.is_bonus ? 0 : (getDiscountedPrice(item.menuItem) + Number(item.variant_price || 0)) * item.quantity;
+              ${cart.map((item, index) => {
+        const itemPrice = cartLineTotal(item, index);
         return `
                 <li class="flex justify-between border-b border-dashed border-gray-300 dark:border-gray-600 pb-1 last:border-0">
                   <div class="pr-2">
@@ -1243,13 +1265,16 @@ export default function POSPage() {
           toast.info('Pesanan tambahan dikirim ke dapur');
 
           // Wait for render then print, then open settle
-          setTimeout(() => {
-            printReceipt();
+          const addedForKitchen = cart.map((c: any) => ({ ...c, menu_item: c.menuItem }));
+          setTimeout(async () => {
+            // QZ Tray: tiap bagian langsung ke printernya; selain itu dialog browser.
+            const viaQz = await printKitchenViaQz(addedForKitchen, updatedOrder, true);
+            if (!viaQz) printReceipt();
 
             // After print, open settlement
             setTimeout(() => {
               handleSettleOrder(updatedOrder);
-            }, 1000);
+            }, viaQz ? 0 : 1000);
           }, 500);
         } else {
           toast.info('Pesanan tambahan disimpan');
@@ -1281,6 +1306,8 @@ export default function POSPage() {
           items: formatOrderItemsPayload(cart),
           customer_notes: buildCustomerNotes(),
           queue_ticket_id: queueTicketId,
+          // Promo manual yang sudah dicek kasir (promo otomatis dihitung server).
+          ...(selectedPromos.length > 0 ? { promos: selectedPromos } : {}),
           ...(cartParkingActive ? {
             parking: parkingVehicles.map((v) => ({ ...v, plate_number: v.plate_number?.trim() || null })),
           } : {}),
@@ -1337,6 +1364,14 @@ export default function POSPage() {
         // Refresh pending orders & status meja (meja yang baru dipilih kini occupied)
         fetchPendingOrders();
         fetchAvailableTables();
+        promo.refreshActive(); // sisa kuota promo berubah
+
+        // Opsional: nota dapur langsung keluar di printer tiap bagian (QZ Tray).
+        // Tidak pernah membuka dialog browser di sini supaya tidak bentrok dengan
+        // cetak struk pelanggan.
+        if (pos.kitchenReceipt && !manualMode && kitchenPrinterConfig.enabled && kitchenPrinterConfig.autoPrintNewOrder) {
+          printKitchenViaQz(response.data.items ?? [], response.data, false, { browserFallback: false });
+        }
 
         if (opts.splitPerPerson) {
           setSplitOrder({ id: response.data.id, label: `#${response.data.daily_number}` });
@@ -1503,14 +1538,38 @@ export default function POSPage() {
   /** Kategori yang masuk bagian terpilih, sebagai keterangan di kepala nota. */
   const kitchenFilterCategories = kitchenSelectedGroup?.categoryNames ?? [];
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     // Cegah nota kosong tercetak bila bagian yang dipilih tidak punya item.
     if (receiptMode === 'kitchen' && kitchenItemsToPrint.length === 0) {
       toast.error('Tidak ada item di bagian ini untuk dicetak');
       return;
     }
+    // Nota dapur: kalau QZ Tray aktif, tiap bagian langsung ke printernya.
+    if (receiptMode === 'kitchen' && currentOrder) {
+      const handled = await printKitchenViaQz(kitchenItemsToPrint, currentOrder, addedItemsForPrint.length > 0);
+      if (handled) return;
+    }
     printReceipt();
   };
+
+  /**
+   * Cetak nota dapur lewat QZ Tray (tiap bagian ke printernya sendiri). Lihat
+   * `printKitchenViaQz` di lib/kitchenQzPrint. false = QZ tidak dipakai, pemanggil
+   * cetak lewat browser. `browserFallback: false` untuk cetak otomatis yang tidak
+   * boleh membuka dialog browser sendiri.
+   */
+  const printKitchenViaQz = (
+    items: any[],
+    order: any,
+    isAddition: boolean,
+    { browserFallback = true }: { browserFallback?: boolean } = {},
+  ): Promise<boolean> => printKitchenTicketsViaQz({
+    storeKey: printerStoreKey,
+    items,
+    info: kitchenOrderInfo(order, { tableNumber: orderTableNumber(order), cashierName: user?.name }),
+    isAddition,
+    browserFallback: browserFallback ? printGroupsViaBrowser : undefined,
+  });
 
   /**
    * Cetak tiap bagian dapur sebagai nota terpisah, satu per satu.
@@ -1523,9 +1582,16 @@ export default function POSPage() {
     const groups = kitchenReceiptGroups;
     if (groups.length === 0) return;
 
-    for (const group of groups) {
-      if (group.items.length === 0) continue;
-      setKitchenPrintFilter(group.key);
+    if (currentOrder && await printKitchenViaQz(kitchenReceiptItems, currentOrder, addedItemsForPrint.length > 0)) {
+      return;
+    }
+    await printGroupsViaBrowser(groups.filter(g => g.items.length > 0).map(g => g.key));
+  };
+
+  /** Cetak bagian-bagian dapur tertentu lewat dialog print browser, satu per satu. */
+  const printGroupsViaBrowser = async (groupKeys: string[]) => {
+    for (const key of groupKeys) {
+      setKitchenPrintFilter(key);
       // Beri waktu React menuliskan isi nota bagian ini sebelum dicetak.
       await new Promise(resolve => setTimeout(resolve, 350));
       printReceipt();
@@ -1602,7 +1668,24 @@ export default function POSPage() {
                             )}
                           </div>
 
-                          {item.discount_percentage && item.discount_percentage > 0 ? (
+                          {promo.autoPriceByMenu.has(item.id) ? (() => {
+                            // Promo otomatis harga khusus (mis. promo pembukaan) + sisa kuota hari ini.
+                            const ap = promo.autoPriceByMenu.get(item.id)!;
+                            return (
+                              <div className="mt-2">
+                                <div className="flex items-center gap-1 mb-1 flex-wrap">
+                                  <span className="text-xs line-through text-muted-foreground">{formatCurrency(getDiscountedPrice(item))}</span>
+                                  <span className="px-1 py-0.5 bg-green-600 text-white text-[10px] font-semibold rounded flex items-center gap-0.5">
+                                    <BadgePercent className="w-3 h-3" /> PROMO
+                                  </span>
+                                </div>
+                                <p className="font-bold text-green-700 dark:text-green-400">{formatCurrency(ap.price)}</p>
+                                {ap.promo.remaining_today !== null && (
+                                  <p className="text-[10px] text-muted-foreground">Sisa {ap.promo.remaining_today} porsi hari ini</p>
+                                )}
+                              </div>
+                            );
+                          })() : item.discount_percentage && item.discount_percentage > 0 ? (
                             <div className="mt-2">
                               <div className="flex items-center gap-1 mb-1">
                                 <span className="text-xs line-through text-muted-foreground">{formatCurrency(item.price)}</span>
@@ -1941,7 +2024,7 @@ export default function POSPage() {
                               );
                             })()}
                           </div>
-                          <div className="flex items-center justify-end gap-2">
+                          <div className="flex flex-wrap items-center justify-end gap-2">
                             <button
                               className="btn-outline px-4 py-2 text-sm"
                               onClick={() => {
@@ -1980,6 +2063,23 @@ export default function POSPage() {
                                 {(order as any).parking_tickets?.length ? (order as any).parking_tickets.length : 'Parkir'}
                               </button>
                             )}
+                            {/* Lihat & cetak nota (struk pelanggan / nota dapur) — juga
+                                untuk bon yang belum bayar, mis. cetak ulang nota dapur. */}
+                            <button
+                              className="btn-outline px-4 py-2 text-sm"
+                              onClick={() => {
+                                setCurrentOrder(order);
+                                setAddedItemsForPrint([]); // nota berisi seluruh item, bukan hanya tambahan
+                                setKitchenPrintFilter('all');
+                                setReceiptMode('customer');
+                                setShowPendingList(false);
+                                setShowReceipt(true);
+                              }}
+                              title="Lihat & cetak struk pelanggan atau nota dapur"
+                            >
+                              <Receipt className="w-4 h-4 mr-1" />
+                              Nota
+                            </button>
                             {order.payment_status === 'pending' && (
                               <button
                                 className="btn-primary px-6 py-2"
@@ -1989,21 +2089,6 @@ export default function POSPage() {
                                 }}
                               >
                                 Bayar Sekarang
-                              </button>
-                            )}
-                            {order.payment_status === 'paid' && (
-                              <button
-                                className="btn-ghost px-4 py-2 text-sm"
-                                onClick={() => {
-                                  // Maybe view details or print?
-                                  // For now just View logic if needed, or disable
-                                  setCurrentOrder(order);
-                                  setShowPendingList(false);
-                                  setReceiptMode('customer');
-                                  setShowReceipt(true);
-                                }}
-                              >
-                                Lihat / Print
                               </button>
                             )}
                           </div>
@@ -2708,6 +2793,16 @@ export default function POSPage() {
                 >
                   <NotebookPen className="w-5 h-5" />
                 </button>
+                {pos.kitchenReceipt && (
+                  <button
+                    className={`relative p-2 rounded-full transition-colors hover:bg-secondary ${kitchenPrinterConfig.enabled ? 'text-primary' : 'text-muted-foreground'}`}
+                    onClick={() => setShowKitchenPrinterSettings(true)}
+                    title="Printer dapur (QZ Tray)"
+                    aria-label="Pengaturan printer dapur"
+                  >
+                    <Printer className="w-5 h-5" />
+                  </button>
+                )}
                 <button
                   className="relative p-2 rounded-full hover:bg-secondary transition-colors"
                   onClick={() => setShowPendingList(true)}
@@ -3035,6 +3130,35 @@ export default function POSPage() {
                 onRewardSelect={handleRewardSelect}
               />
             )}
+            {/* Promo manual (mis. Beli 2 Gratis 1 setelah kasir cek postingan IG) */}
+            {promo.manualPromos.length > 0 && !editingOrderId && !addToOrderId && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  className="flex items-center gap-1.5 text-xs font-medium px-2.5 py-1.5 rounded-lg border border-dashed border-primary/50 text-primary hover:bg-primary/5"
+                  onClick={() => setShowPromoPicker(true)}
+                >
+                  <BadgePercent className="w-3.5 h-3.5" />
+                  Promo{selectedPromos.length === 0 ? ` (${promo.manualPromos.length} tersedia)` : ''}
+                </button>
+                {selectedPromos.map(sp => {
+                  const p = promo.activePromos.find(a => a.id === sp.id);
+                  return (
+                    <span key={sp.id} className="flex items-center gap-1 text-xs font-medium pl-2 pr-1 py-1 rounded-lg bg-green-600 text-white">
+                      {p?.name ?? 'Promo'}
+                      <button
+                        type="button"
+                        className="p-0.5 rounded hover:bg-white/20"
+                        onClick={() => setSelectedPromos(prev => prev.filter(x => x.id !== sp.id))}
+                        aria-label="Batalkan promo"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
             {!selectedMember && (
               <Input
                 className="input-coffee bg-background py-2 md:py-3 text-sm"
@@ -3128,8 +3252,10 @@ export default function POSPage() {
                 <p className="text-sm">Pilih menu untuk ditambahkan</p>
               </div>
             ) : (
-              cart.map((item) => {
+              cart.map((item, cartIndex) => {
                 const cartKey = getCartItemKey(item);
+                const promoSplits = promo.splitsFor(cartIndex, item.menuItem.id, item.quantity);
+                const hasPromo = !!promoSplits?.some(sp => sp.promo_id !== null);
 
                 return (
                   <div key={cartKey} className={`rounded-lg p-4 ${item.is_bonus ? 'bg-green-50 border border-green-300' : 'bg-secondary/50'}`}>
@@ -3164,6 +3290,21 @@ export default function POSPage() {
                           <p className="text-sm text-muted-foreground">
                             {formatCurrency(item.menuItem.price)}
                           </p>
+                        )}
+                        {/* Rincian promo baris ini, mis. "2× Rp15.000 Promo Pembukaan · 1× Rp20.000" */}
+                        {hasPromo && promoSplits && (
+                          <div className="mt-1 space-y-0.5">
+                            {promoSplits.map((sp, i) => (
+                              <p key={i} className={`text-[11px] flex items-center gap-1 flex-wrap ${sp.promo_id ? 'text-green-700 dark:text-green-400 font-medium' : 'text-muted-foreground'}`}>
+                                {sp.promo_id && <BadgePercent className="w-3 h-3" />}
+                                {sp.quantity}× {sp.price === 0 ? 'GRATIS' : formatCurrency(sp.price)}
+                                {sp.promo_id && sp.original_price > sp.price && sp.price > 0 && (
+                                  <span className="line-through text-muted-foreground font-normal">{formatCurrency(sp.original_price)}</span>
+                                )}
+                                <span className={sp.promo_id ? '' : 'italic'}>{sp.promo_name ?? 'harga normal'}</span>
+                              </p>
+                            ))}
+                          </div>
                         )}
                       </div>
                       <button
@@ -3424,6 +3565,18 @@ export default function POSPage() {
                   </span>
                 </div>
               </div>
+              {/* Petunjuk / peringatan promo dari server, mis. "Tambah 1 porsi lagi — gratis 1" */}
+              {promo.preview?.messages?.map((m, i) => (
+                <p key={i} className={`text-xs mb-1.5 rounded-md px-2 py-1 ${m.type === 'hint' ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/30 dark:text-blue-300' : 'bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-300'}`}>
+                  {m.text}
+                </p>
+              ))}
+              {cartPromoDiscount > 0 && (
+                <div className="flex items-center justify-between mb-1 text-green-700 dark:text-green-400">
+                  <span className="text-sm flex items-center gap-1"><BadgePercent className="w-3.5 h-3.5" /> Hemat promo</span>
+                  <span className="font-semibold">-{formatCurrency(cartPromoDiscount)}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between mb-1">
                 <span className="text-sm font-medium">Subtotal Item</span>
                 <span className="font-semibold">
@@ -4032,6 +4185,7 @@ export default function POSPage() {
                                 {pos.perItemTakeaway && item.is_takeaway && <span className="text-[9px] uppercase font-normal border border-black px-0.5 rounded-sm">Bungkus</span>}
                               </div>
                               {item.note && <div className="italic text-[9px] mb-0.5">- {formatItemNote(item.note, item.menu_item.name)}</div>}
+                              <ReceiptItemPromo item={item} />
                               {(() => {
                                 // Tampilkan harga per item sudah termasuk pajak, supaya
                                 // pelanggan tidak bingung kenapa TOTAL lebih besar dari
@@ -4054,6 +4208,7 @@ export default function POSPage() {
                       <div className="mb-2 text-[10px] space-y-0.5">
                         {/* Ongkir untuk delivery */}
                         {<ReceiptParking order={currentOrder as any} />}
+                        <ReceiptPromoSavings order={currentOrder as any} />
                         {(currentOrder as any).order_type === 'delivery' && (currentOrder as any).delivery_fee > 0 && (
                           <>
                             {(currentOrder as any).customer_address && (
@@ -4152,6 +4307,15 @@ export default function POSPage() {
                   Cetak Terpisah ({kitchenReceiptGroups.length} bagian)
                 </button>
               )}
+              {receiptMode === 'kitchen' && (
+                <button
+                  className="w-full flex items-center justify-center gap-1.5 text-xs text-muted-foreground hover:text-foreground py-1"
+                  onClick={() => setShowKitchenPrinterSettings(true)}
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  {kitchenPrinterConfig.enabled ? 'Printer dapur: QZ Tray aktif · Atur' : 'Atur printer per bagian dapur (QZ Tray)'}
+                </button>
+              )}
               <div className="flex gap-3">
                 <button
                   className="btn-outline flex-1"
@@ -4175,6 +4339,26 @@ export default function POSPage() {
           </DialogContent>
         </Dialog>
       </div>
+
+      <PromoPickerDialog
+        open={showPromoPicker}
+        onOpenChange={setShowPromoPicker}
+        promos={promo.activePromos}
+        selected={selectedPromos}
+        onApply={(p) => {
+          setSelectedPromos(prev => [...prev.filter(x => x.id !== p.id), p]);
+          toast.success('Promo dipakai');
+        }}
+        onRemove={(id) => setSelectedPromos(prev => prev.filter(x => x.id !== id))}
+      />
+
+      <KitchenPrinterSettings
+        open={showKitchenPrinterSettings}
+        onOpenChange={setShowKitchenPrinterSettings}
+        storeKey={printerStoreKey}
+        storeIdParam={isAdmin() ? selectedStoreId : null}
+        onSaved={setKitchenPrinterConfig}
+      />
 
       {/* Hidden Print Receipt - Outside Dialog to avoid transform issues */}
       <div id="receipt-print" className="hidden">
@@ -4372,6 +4556,7 @@ export default function POSPage() {
                       {item.is_takeaway && <span className="text-[9px] uppercase font-normal border border-black px-0.5 rounded-sm">Bungkus</span>}
                     </div>
                     {item.note && <div className="italic text-[9px] mb-0.5">- {formatItemNote(item.note, item.menu_item.name)}</div>}
+                    <ReceiptItemPromo item={item} />
                     {(() => {
                       const pct = Number((currentOrder as any).tax_percentage ?? 0);
                       const line = item.quantity * item.price;
@@ -4390,6 +4575,7 @@ export default function POSPage() {
             {/* Totals */}
             <div className="mb-2 text-[10px] space-y-0.5">
               {<ReceiptParking order={currentOrder as any} />}
+              <ReceiptPromoSavings order={currentOrder as any} />
                         {(currentOrder as any).order_type === 'delivery' && (currentOrder as any).delivery_fee > 0 && (
                 <>
                   {(currentOrder as any).customer_address && (
