@@ -300,6 +300,7 @@ class OrderController extends Controller
         ?int $excludeOrderId = null,
         bool $autoOnly = false,
         ?int $currentOrderId = null,
+        array $freeChoices = [],
     ): array {
         if (!$storeId) {
             return [$items, null];
@@ -314,6 +315,7 @@ class OrderController extends Controller
             true,
             $autoOnly,
             $currentOrderId,
+            $freeChoices,
         );
 
         return [PromoEngine::expandItems($items, $result), $result];
@@ -417,6 +419,10 @@ class OrderController extends Controller
             'promos' => 'nullable|array|max:10',
             'promos.*.id' => 'required|integer',
             'promos.*.reference' => 'nullable|string|max:100',
+            // Porsi gratis pilihan kasir: promo_id => daftar menu_item_id.
+            'free_choices' => 'nullable|array',
+            'free_choices.*' => 'array|max:50',
+            'free_choices.*.*' => 'integer',
         ]);
 
         // Tentukan sumber bon & jam transaksi aslinya.
@@ -545,6 +551,10 @@ class OrderController extends Controller
                 $validated['items'],
                 array_column($validated['promos'] ?? [], 'id'),
                 ($occurredAt ?? now())->copy(),
+                null,
+                false,
+                null,
+                $validated['free_choices'] ?? [],
             );
 
             $total = 0;
@@ -997,6 +1007,10 @@ class OrderController extends Controller
             'promos' => 'nullable|array|max:10',
             'promos.*.id' => 'required|integer',
             'promos.*.reference' => 'nullable|string|max:100',
+            // Porsi gratis pilihan kasir: promo_id => daftar menu_item_id.
+            'free_choices' => 'nullable|array',
+            'free_choices.*' => 'array|max:50',
+            'free_choices.*.*' => 'integer',
         ]);
 
         $editSnapshot = \App\Services\OrderEditRecorder::snapshot($order);
@@ -1024,6 +1038,9 @@ class OrderController extends Controller
                 $manualPromoIds,
                 $order->created_at->copy(),
                 $order->id,
+                false,
+                null,
+                $validated['free_choices'] ?? [],
             );
 
             // Insert new items and deduct stock

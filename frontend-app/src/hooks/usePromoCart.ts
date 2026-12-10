@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { type ActivePromo, type PreviewItem, type PromoPreview, type PromoSplit, linePreview, promoApi } from '@/lib/promo';
+import { type ActivePromo, type FreeChoices, type PreviewItem, type PromoPreview, type PromoSplit, linePreview, promoApi } from '@/lib/promo';
 
 interface Options {
     /** Outlet kasir (admin memilih outlet; lainnya null = outlet aktif). */
@@ -12,6 +12,8 @@ interface Options {
     autoOnly: boolean;
     /** Promo manual pilihan kasir. undefined = pakai promo pesanan yang sedang diedit. */
     promoIds: number[] | undefined;
+    /** Porsi gratis yang ditunjuk kasir (beli X gratis Y), per promo. */
+    freeChoices?: FreeChoices;
 }
 
 /**
@@ -19,7 +21,7 @@ interface Options {
  * hitungan server (`/promos/preview`), di-debounce supaya tidak memanggil API
  * di setiap ketukan tombol +/-.
  */
-export function usePromoCart({ storeId, ready, items, orderId, autoOnly, promoIds }: Options) {
+export function usePromoCart({ storeId, ready, items, orderId, autoOnly, promoIds, freeChoices }: Options) {
     const [activePromos, setActivePromos] = useState<ActivePromo[]>([]);
     const [preview, setPreview] = useState<PromoPreview | null>(null);
     const [previewItems, setPreviewItems] = useState<PreviewItem[]>([]);
@@ -44,7 +46,7 @@ export function usePromoCart({ storeId, ready, items, orderId, autoOnly, promoId
     }, [refreshActive]);
 
     const enabled = ready && items.length > 0 && (activePromos.length > 0 || orderId !== null);
-    const key = JSON.stringify({ storeId, items, orderId, autoOnly, promoIds, enabled });
+    const key = JSON.stringify({ storeId, items, orderId, autoOnly, promoIds, freeChoices, enabled });
 
     useEffect(() => {
         if (!enabled) {
@@ -61,6 +63,7 @@ export function usePromoCart({ storeId, ready, items, orderId, autoOnly, promoId
                     auto_only: autoOnly,
                     items,
                     ...(promoIds !== undefined ? { promo_ids: promoIds } : {}),
+                    ...(freeChoices && Object.keys(freeChoices).length > 0 ? { free_choices: freeChoices } : {}),
                 });
                 if (id !== requestId.current) return; // hasil lama, sudah ada permintaan baru
                 setPreview(res.data);
@@ -102,10 +105,39 @@ export function usePromoCart({ storeId, ready, items, orderId, autoOnly, promoId
         return map;
     }, [activePromos]);
 
+    /**
+     * Perkiraan potongan kalau promo manual `promoId` dipakai pada keranjang
+     * sekarang — supaya kasir tahu nilainya SEBELUM memakai promo. Dihitung
+     * server dengan aturan yang sama, jadi angkanya bukan tebakan.
+     */
+    const estimatePromo = useCallback(async (promoId: number): Promise<number | null> => {
+        if (!enabled || items.length === 0) return null;
+        const ids = [...new Set([...(promoIds ?? []), promoId])];
+        try {
+            const res = await promoApi.preview({
+                store_id: storeId,
+                order_id: orderId,
+                auto_only: autoOnly,
+                items,
+                promo_ids: ids,
+                ...(freeChoices && Object.keys(freeChoices).length > 0 ? { free_choices: freeChoices } : {}),
+            });
+            // Hanya bagian promo ini, bukan total semua promo.
+            return res.data.applied.find(a => a.promo_id === promoId)?.discount ?? 0;
+        } catch {
+            return null;
+        }
+        // `key` merangkum masukan keranjang yang sama dipakai preview utama.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [key]);
+
     return {
         activePromos,
         manualPromos: activePromos.filter(p => p.apply_mode === 'manual'),
+        estimatePromo,
         preview: enabled ? preview : null,
+        /** Promo beli-gratis yang porsi gratisnya boleh dipilih kasir. */
+        freeChoiceOptions: enabled ? (preview?.choices ?? []) : [],
         splitsFor,
         autoPriceByMenu,
         refreshActive,

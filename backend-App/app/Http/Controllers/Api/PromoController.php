@@ -341,11 +341,15 @@ class PromoController extends Controller
             'items.*.is_bonus' => 'nullable|boolean',
             'promo_ids' => 'nullable|array',
             'promo_ids.*' => 'integer',
+            // Porsi gratis pilihan kasir: promo_id => daftar menu_item_id.
+            'free_choices' => 'nullable|array',
+            'free_choices.*' => 'array|max:50',
+            'free_choices.*.*' => 'integer',
         ]);
 
         $storeId = $this->posStoreId($request);
         if (!$storeId || empty($validated['items'])) {
-            return response()->json(['lines' => [], 'applied' => [], 'discount' => 0, 'messages' => [], 'quota' => []]);
+            return response()->json(['lines' => [], 'applied' => [], 'discount' => 0, 'messages' => [], 'quota' => [], 'choices' => []]);
         }
 
         // Edit / tambah pesanan: hitung di hari pesanan dibuat, dan porsi
@@ -380,6 +384,7 @@ class PromoController extends Controller
             false,
             !empty($validated['auto_only']),
             $currentOrderId,
+            $validated['free_choices'] ?? [],
         );
 
         return response()->json($result);

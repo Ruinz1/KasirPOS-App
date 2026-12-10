@@ -65,8 +65,9 @@ import { WifiOff, RefreshCw, Truck, Receipt, ChefHat, BadgePercent, X } from 'lu
 import { DeliveryLocationPicker } from '@/components/pos/DeliveryLocationPicker';
 import { KitchenPrinterSettings } from '@/components/pos/KitchenPrinterSettings';
 import { PromoPickerDialog } from '@/components/pos/PromoPickerDialog';
+import { PromoFreeItemPicker } from '@/components/pos/PromoFreeItemPicker';
 import { usePromoCart } from '@/hooks/usePromoCart';
-import { quotaUnitLabel, type SelectedPromo } from '@/lib/promo';
+import { quotaUnitLabel, type FreeChoices, type SelectedPromo } from '@/lib/promo';
 import { loadKitchenPrinterConfig, type KitchenPrinterConfig } from '@/lib/kitchenPrinterMap';
 import { kitchenOrderInfo, printKitchenViaQz as printKitchenTicketsViaQz } from '@/lib/kitchenQzPrint';
 
@@ -949,6 +950,7 @@ export default function POSPage() {
     setCart([]);
     setCartOpen(false); // Mobile: kembali ke tampilan menu setelah keranjang dikosongkan
     setSelectedPromos([]);
+    setFreeChoices({});
     setCustomerName('');
     setSelectedMember(null);
     setSelectedReward(null);
@@ -974,6 +976,9 @@ export default function POSPage() {
   // dipilih kasir; edit pesanan memakai promo yang sudah dipakai pesanan itu.
   const [selectedPromos, setSelectedPromos] = useState<SelectedPromo[]>([]);
   const [showPromoPicker, setShowPromoPicker] = useState(false);
+  // Porsi gratis "beli X gratis Y" yang ditunjuk kasir; kosong = server pilih
+  // porsi termurah.
+  const [freeChoices, setFreeChoices] = useState<FreeChoices>({});
   const promo = usePromoCart({
     storeId: isAdmin() ? (selectedStoreId || null) : null,
     ready: !authLoading && !!user && (!isAdmin() || !!selectedStoreId),
@@ -986,7 +991,44 @@ export default function POSPage() {
     orderId: editingOrderId ?? addToOrderId ?? null,
     autoOnly: !!addToOrderId,
     promoIds: editingOrderId ? undefined : (addToOrderId ? [] : selectedPromos.map(p => p.id)),
+    freeChoices,
   });
+
+  // Keranjang berubah setelah kasir memilih porsi gratis: buang pilihan yang
+  // sudah tidak mungkin (menu dihapus, porsi dikurangi, jatah gratis menyusut)
+  // supaya angka di layar = angka yang dihitung server.
+  useEffect(() => {
+    // Selama preview baru belum datang, pilihan dibiarkan apa adanya — jangan
+    // dihapus hanya karena hasil hitungan sedang dimuat.
+    if (!promo.preview) return;
+    const valid = promo.freeChoiceOptions;
+    setFreeChoices(prev => {
+      if (Object.keys(prev).length === 0) return prev;
+      const next: FreeChoices = {};
+      let changed = false;
+      for (const [key, ids] of Object.entries(prev)) {
+        const promoId = Number(key);
+        const choice = valid.find(c => c.promo_id === promoId);
+        if (!choice || ids.length === 0) {
+          changed = changed || ids.length > 0;
+          continue;
+        }
+        // Batasi tiap menu sampai porsi yang ada, dan totalnya sampai jatah gratis.
+        const perMenu = new Map<number, number>();
+        const kept = ids.filter(id => {
+          const opt = choice.options.find(o => o.menu_item_id === id);
+          if (!opt) return false;
+          const used = perMenu.get(id) ?? 0;
+          if (used >= opt.max) return false;
+          perMenu.set(id, used + 1);
+          return true;
+        }).slice(0, choice.free_slots);
+        if (kept.length !== ids.length) changed = true;
+        if (kept.length > 0) next[promoId] = kept;
+      }
+      return changed ? next : prev;
+    });
+  }, [promo.preview, promo.freeChoiceOptions]);
 
   /** Total satu baris keranjang, memakai harga promo bila ada. */
   const cartLineTotal = (item: CartItem, index: number) => {
@@ -1308,6 +1350,8 @@ export default function POSPage() {
           queue_ticket_id: queueTicketId,
           // Promo manual yang sudah dicek kasir (promo otomatis dihitung server).
           ...(selectedPromos.length > 0 ? { promos: selectedPromos } : {}),
+          // Porsi gratis yang ditunjuk kasir, supaya harga nota = harga keranjang.
+          ...(Object.keys(freeChoices).length > 0 ? { free_choices: freeChoices } : {}),
           ...(cartParkingActive ? {
             parking: parkingVehicles.map((v) => ({ ...v, plate_number: v.plate_number?.trim() || null })),
           } : {}),
@@ -3571,6 +3615,16 @@ export default function POSPage() {
                   {m.text}
                 </p>
               ))}
+              {/* Pilih porsi mana yang digratiskan (beli X gratis Y, >1 menu promo) */}
+              {promo.freeChoiceOptions.length > 0 && (
+                <div className="mb-2">
+                  <PromoFreeItemPicker
+                    choices={promo.freeChoiceOptions}
+                    value={freeChoices}
+                    onChange={setFreeChoices}
+                  />
+                </div>
+              )}
               {cartPromoDiscount > 0 && (
                 <div className="flex items-center justify-between mb-1 text-green-700 dark:text-green-400">
                   <span className="text-sm flex items-center gap-1"><BadgePercent className="w-3.5 h-3.5" /> Hemat promo</span>
@@ -4194,9 +4248,12 @@ export default function POSPage() {
                                 const line = item.quantity * item.price;
                                 const unitTaxed = pct > 0 ? item.price + Math.round(item.price * pct / 100) : item.price;
                                 const lineTaxed = pct > 0 ? line + Math.round(line * pct / 100) : line;
+                                // Porsi gratis promo (mis. beli 2 gratis 1): ditulis
+                                // GRATIS, bukan Rp0, supaya pelanggan paham.
+                                const isFreePromo = item.promo_name && Number(item.price) === 0;
                                 return <div className="flex justify-between">
-                                      <span>{item.quantity} x {formatCurrency(unitTaxed)}</span>
-                                      <span className="font-semibold">{formatCurrency(lineTaxed)}</span>
+                                      <span>{item.quantity} x {isFreePromo ? 'GRATIS PROMO' : formatCurrency(unitTaxed)}</span>
+                                      <span className="font-semibold">{isFreePromo ? 'GRATIS' : formatCurrency(lineTaxed)}</span>
                                     </div>;
                               })()}
                             </div>
@@ -4345,6 +4402,8 @@ export default function POSPage() {
         onOpenChange={setShowPromoPicker}
         promos={promo.activePromos}
         selected={selectedPromos}
+        preview={promo.preview}
+        estimate={promo.estimatePromo}
         onApply={(p) => {
           setSelectedPromos(prev => [...prev.filter(x => x.id !== p.id), p]);
           toast.success('Promo dipakai');
@@ -4562,9 +4621,11 @@ export default function POSPage() {
                       const line = item.quantity * item.price;
                       const unitTaxed = pct > 0 ? item.price + Math.round(item.price * pct / 100) : item.price;
                       const lineTaxed = pct > 0 ? line + Math.round(line * pct / 100) : line;
+                      // Porsi gratis promo (mis. beli 2 gratis 1) ditulis GRATIS.
+                      const isFreePromo = item.promo_name && Number(item.price) === 0;
                       return <div className="flex justify-between">
-                            <span>{item.quantity} x {isBonusItem ? 'TUKAR POIN' : formatCurrency(unitTaxed)}</span>
-                            <span className="font-semibold">{isBonusItem ? 'GRATIS' : formatCurrency(lineTaxed)}</span>
+                            <span>{item.quantity} x {isBonusItem ? 'TUKAR POIN' : isFreePromo ? 'GRATIS PROMO' : formatCurrency(unitTaxed)}</span>
+                            <span className="font-semibold">{isBonusItem || isFreePromo ? 'GRATIS' : formatCurrency(lineTaxed)}</span>
                           </div>;
                     })()}
                   </div>

@@ -3,8 +3,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
-import { BadgePercent, CheckCircle2, ShieldCheck, Zap } from 'lucide-react';
-import { type ActivePromo, type SelectedPromo, promoRuleText, quotaUnitLabel } from '@/lib/promo';
+import { BadgePercent, CheckCircle2, Loader2, ShieldCheck, Zap } from 'lucide-react';
+import { type ActivePromo, type PromoPreview, type SelectedPromo, promoRuleText, quotaUnitLabel } from '@/lib/promo';
+import { formatCurrency } from '@/utils/calculations';
 
 interface Props {
     open: boolean;
@@ -13,15 +14,23 @@ interface Props {
     selected: SelectedPromo[];
     onApply: (promo: SelectedPromo) => void;
     onRemove: (promoId: number) => void;
+    /** Hasil promo keranjang sekarang — untuk nilai potongan promo yang sudah dipakai. */
+    preview?: PromoPreview | null;
+    /** Potongan kalau promo ini dipakai, dihitung server (null = tak bisa dihitung). */
+    estimate?: (promoId: number) => Promise<number | null>;
 }
 
 /**
  * Pilih promo manual di kasir. Kasir wajib mencentang bahwa syaratnya sudah
  * dicek (mis. pelanggan menunjukkan postingan IG) sebelum promo bisa dipakai.
  */
-export function PromoPickerDialog({ open, onOpenChange, promos, selected, onApply, onRemove }: Props) {
+export function PromoPickerDialog({ open, onOpenChange, promos, selected, onApply, onRemove, preview, estimate }: Props) {
     const [checked, setChecked] = useState<Record<number, boolean>>({});
     const [refs, setRefs] = useState<Record<number, string>>({});
+    // Potongan per promo manual pada keranjang sekarang: undefined = belum
+    // dihitung, null = tidak bisa dihitung (mis. keranjang kosong / offline).
+    const [impact, setImpact] = useState<Record<number, number | null>>({});
+    const [loadingImpact, setLoadingImpact] = useState(false);
 
     useEffect(() => {
         if (!open) return;
@@ -30,6 +39,30 @@ export function PromoPickerDialog({ open, onOpenChange, promos, selected, onAppl
     }, [open, selected]);
 
     const manual = promos.filter(p => p.apply_mode === 'manual');
+
+    // Hitung dampak harga tiap promo manual saat dialog dibuka, supaya kasir
+    // melihat "hemat Rp…" sebelum menekan Pakai.
+    useEffect(() => {
+        if (!open || !estimate || manual.length === 0) return;
+        let alive = true;
+        setLoadingImpact(true);
+        (async () => {
+            const entries: Array<[number, number | null]> = [];
+            for (const p of manual) {
+                entries.push([p.id, await estimate(p.id)]);
+            }
+            if (!alive) return;
+            setImpact(Object.fromEntries(entries));
+            setLoadingImpact(false);
+        })();
+        return () => { alive = false; };
+        // Dihitung ulang tiap dialog dibuka; keranjang tidak berubah selama terbuka.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open]);
+
+    /** Potongan yang benar-benar didapat promo yang sudah dipakai. */
+    const appliedDiscount = (promoId: number) =>
+        preview?.applied?.find(a => a.promo_id === promoId)?.discount ?? null;
     const auto = promos.filter(p => p.apply_mode === 'auto');
 
     return (
@@ -70,6 +103,28 @@ export function PromoPickerDialog({ open, onOpenChange, promos, selected, onAppl
                                         </span>
                                     )}
                                 </div>
+
+                                {/* Dampak ke harga keranjang sekarang — dihitung server. */}
+                                {(() => {
+                                    const value = isSelected ? appliedDiscount(promo.id) : impact[promo.id];
+                                    if (value === undefined) {
+                                        return loadingImpact ? (
+                                            <p className="text-xs text-muted-foreground flex items-center gap-1">
+                                                <Loader2 className="w-3 h-3 animate-spin" /> Menghitung potongan…
+                                            </p>
+                                        ) : null;
+                                    }
+                                    if (value === null) return null;
+                                    return value > 0 ? (
+                                        <p className="text-sm font-semibold text-green-700 dark:text-green-400">
+                                            {isSelected ? 'Terpotong' : 'Harga terpotong'} -{formatCurrency(value)}
+                                        </p>
+                                    ) : (
+                                        <p className="text-xs text-amber-700 dark:text-amber-400">
+                                            Belum ada potongan untuk keranjang ini — cek syarat jumlah porsinya.
+                                        </p>
+                                    );
+                                })()}
 
                                 {promo.verification_note && (
                                     <div className="flex gap-2 text-xs rounded-md bg-amber-50 text-amber-900 border border-amber-200 px-2 py-1.5 dark:bg-amber-950/30 dark:text-amber-200 dark:border-amber-900">

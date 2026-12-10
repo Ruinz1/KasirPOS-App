@@ -80,6 +80,29 @@ export interface PromoSplit {
     promo_name: string | null;
 }
 
+/** Menu yang bisa ditunjuk kasir sebagai porsi gratis pada promo beli X gratis Y. */
+export interface PromoFreeOption {
+    menu_item_id: number;
+    name: string;
+    price: number;
+    /** Porsi menu ini di keranjang yang memenuhi syarat promo. */
+    max: number;
+    /** Porsi menu ini yang sedang digratiskan oleh hitungan server. */
+    chosen: number;
+}
+
+/** Jatah porsi gratis satu promo + pilihan menunya (muncul bila menu promo > 1). */
+export interface PromoFreeChoice {
+    promo_id: number;
+    name: string;
+    /** Jumlah porsi yang digratiskan promo ini di keranjang sekarang. */
+    free_slots: number;
+    buy_qty: number;
+    free_qty: number;
+    sets: number;
+    options: PromoFreeOption[];
+}
+
 export interface PromoPreview {
     /** Per baris keranjang (indeks sama dengan item yang dikirim). */
     lines: Record<number, PromoSplit[]> | PromoSplit[][];
@@ -87,7 +110,11 @@ export interface PromoPreview {
     discount: number;
     messages: Array<{ promo_id: number; type: 'hint' | 'warning'; text: string }>;
     quota: Array<{ promo_id: number; quota: number; used_before: number; remaining: number }>;
+    choices?: PromoFreeChoice[];
 }
+
+/** Porsi gratis pilihan kasir: promo_id => menu_item_id, satu id per porsi gratis. */
+export type FreeChoices = Record<number, number[]>;
 
 export interface PreviewItem {
     menu_item_id: number;
@@ -120,6 +147,7 @@ export const promoApi = {
         auto_only?: boolean;
         items: PreviewItem[];
         promo_ids?: number[];
+        free_choices?: FreeChoices;
     }) => api.post<PromoPreview>('/promos/preview', data),
 };
 

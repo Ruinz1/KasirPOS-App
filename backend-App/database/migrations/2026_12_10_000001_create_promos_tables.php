@@ -10,7 +10,8 @@ use Illuminate\Support\Facades\Schema;
  * Dua jenis promo:
  *  - special_price : harga khusus per menu (mis. 20rb → 15rb), bisa dibatasi
  *                    kuota porsi per hari per outlet (mis. 100 porsi pertama).
- *  - buy_get       : beli X gratis Y (mis. beli 2 gratis 1) — porsi termurah gratis.
+ *  - buy_get       : beli X gratis Y (mis. beli 2 gratis 1). Porsi termurah yang
+ *                    digratiskan, kecuali kasir menunjuk porsi lain di keranjang.
  *
  * Cara pakai di kasir:
  *  - auto   : langsung berlaku untuk setiap pesanan yang memenuhi syarat.

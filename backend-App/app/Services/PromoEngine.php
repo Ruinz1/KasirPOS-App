@@ -17,9 +17,16 @@ use Illuminate\Support\Facades\DB;
  *  1. Harga khusus (special_price) dihitung dulu. Porsi diberi harga promo
  *     selama kuota harian outlet masih ada; sisanya harga normal. Kalau satu
  *     menu ikut beberapa promo harga khusus, dipilih harga termurah.
- *  2. Beli X gratis Y (buy_get) dihitung dari porsi yang BELUM dapat promo
- *     (promo tidak digabung). Porsi diurutkan dari termahal, dikelompokkan per
- *     X+Y porsi, dan Y porsi termurah di tiap kelompok jadi gratis.
+ *  2. Beli X gratis Y (buy_get) menghitung SEMUA porsi menu promo, termasuk
+ *     yang sudah dapat harga khusus di langkah 1. Tiap X+Y porsi membentuk satu
+ *     set, dan Y porsi termurah di tiap set jadi gratis.
+ *     Kasir boleh menunjuk porsi mana yang digratiskan lewat `$freeChoices`
+ *     (mis. pelanggan minta menu yang lebih mahal yang digratiskan); porsi yang
+ *     ditunjuk didahulukan, sisa jatah gratis tetap diisi porsi termurah.
+ *     Kalau porsi yang digratiskan sudah berharga khusus, potongan harga khusus
+ *     untuk porsi itu ditarik kembali dan diganti potongan beli-gratis sebesar
+ *     harga yang benar-benar batal dibayar — jadi satu porsi tidak pernah
+ *     dihitung hemat dua kali, dan kuota harga khususnya dikembalikan.
  *  3. Promo `manual` hanya dihitung bila dipilih kasir; `auto` selalu.
  *  4. Item bonus tukar poin tidak pernah ikut promo.
  *
@@ -40,12 +47,15 @@ class PromoEngine
      * @param  ?int  $excludeOrderId  pesanan yang porsinya tidak dihitung (edit pesanan)
      * @param  ?int  $currentOrderId  pesanan yang sedang dihitung (edit / tambah); untuk
      *                                kuota per nota, nota ini tidak memakan kuota lagi
+     * @param  array<int, int[]>  $freeChoices  promo_id => menu_item_id yang dipilih kasir
+     *                                          untuk digratiskan (satu id per porsi gratis)
      * @return array{
      *     lines: array<int, array<int, array{quantity:int, price:float, original_price:float, promo_id:?int, promo_name:?string}>>,
      *     applied: array<int, array{promo_id:int, name:string, type:string, apply_mode:string, units:int, discount:float}>,
      *     discount: float,
      *     messages: array<int, array{promo_id:int, type:string, text:string}>,
      *     quota: array<int, array{promo_id:int, quota:int, used_before:int, remaining:int}>,
+     *     choices: array<int, array{promo_id:int, name:string, free_slots:int, buy_qty:int, free_qty:int, sets:int, options: array<int, array{menu_item_id:int, name:string, price:float, max:int, chosen:int}>}>,
      * }
      */
     public function evaluate(
@@ -57,12 +67,13 @@ class PromoEngine
         bool $lock = false,
         bool $autoOnly = false,
         ?int $currentOrderId = null,
+        array $freeChoices = [],
     ): array {
         $manualPromoIds = array_map('intval', $manualPromoIds);
 
         $query = Promo::query()
             ->runningAt($storeId, $at)
-            ->with('menuItems:id');
+            ->with('menuItems:id,name');
         if ($lock) {
             $query->lockForUpdate();
         }
@@ -149,6 +160,7 @@ class PromoEngine
         }
 
         // ── 2. Beli X gratis Y ───────────────────────────────────────────
+        $choices = [];
         foreach ($promos->where('type', Promo::TYPE_BUY_GET) as $promo) {
             $buy = max(1, (int) $promo->buy_qty);
             $get = max(1, (int) $promo->free_qty);
@@ -156,12 +168,36 @@ class PromoEngine
             $menuIds = $promo->menuItems->pluck('id')->map(fn ($id) => (int) $id)->all();
 
             // Satu entri per porsi yang memenuhi syarat, termahal dulu.
+            // Porsi yang sudah dapat harga khusus ikut dihitung: yang digratiskan
+            // adalah harga yang benar-benar dibayar (harga promo), bukan harga
+            // normal, supaya potongan tidak dihitung dua kali.
             $units = [];
             foreach ($lines as $i => $line) {
-                if ($free[$i] > 0 && in_array((int) $line['menu_item_id'], $menuIds, true)) {
-                    for ($n = 0; $n < $free[$i]; $n++) {
-                        $units[] = ['line' => $i, 'price' => $original[$i]];
+                if (!in_array((int) $line['menu_item_id'], $menuIds, true)) {
+                    continue;
+                }
+                // Porsi berharga khusus (dari langkah 1), per baris split.
+                foreach ($splits[$i] as $k => $split) {
+                    if ($split['price'] <= 0) {
+                        continue;
                     }
+                    for ($n = 0; $n < $split['quantity']; $n++) {
+                        $units[] = [
+                            'line' => $i,
+                            'split' => $k,
+                            'menu_item_id' => (int) $line['menu_item_id'],
+                            'price' => $split['price'],
+                        ];
+                    }
+                }
+                // Porsi yang masih harga normal.
+                for ($n = 0; $n < $free[$i]; $n++) {
+                    $units[] = [
+                        'line' => $i,
+                        'split' => null,
+                        'menu_item_id' => (int) $line['menu_item_id'],
+                        'price' => $original[$i],
+                    ];
                 }
             }
             usort($units, fn ($a, $b) => $b['price'] <=> $a['price']);
@@ -201,20 +237,116 @@ class PromoEngine
                 continue;
             }
 
-            // Tiap kelompok X+Y porsi (urut termahal), Y porsi termurahnya gratis.
+            // Menu di keranjang yang boleh ditunjuk sebagai porsi gratis, dengan
+            // batas porsi per menu — kasir memilih dari daftar ini.
+            $options = [];
+            foreach ($units as $unit) {
+                $id = $unit['menu_item_id'];
+                // Harga yang ditampilkan = harga normal porsi itu, karena porsi
+                // gratis membatalkan harga normal (lihat aturan 2), bukan harga
+                // khusus yang sedang berlaku.
+                $shown = $original[$unit['line']];
+                $options[$id] ??= [
+                    'menu_item_id' => $id,
+                    'name' => (string) ($promo->menuItems->firstWhere('id', $id)->name ?? ''),
+                    'price' => $shown,
+                    'max' => 0,
+                    'chosen' => 0,
+                ];
+                $options[$id]['max']++;
+                $options[$id]['price'] = min($options[$id]['price'], $shown);
+            }
+
+            // Jatah porsi gratis dari set yang terbentuk. Porsi yang ditunjuk
+            // kasir diambil lebih dulu; sisanya porsi termurah (bawaan), supaya
+            // tanpa pilihan hasilnya sama seperti sebelumnya.
+            $slots = $sets * $get;
+            $freeSlots = $slots;
+            // Porsi gratis per baris, dipisah menurut harga yang dibatalkan:
+            // porsi harga normal, atau porsi yang sudah berharga khusus.
             $freeByLine = [];
-            for ($s = 0; $s < $sets; $s++) {
-                $group = array_slice($units, $s * $setSize, $setSize);
-                foreach (array_slice($group, $buy) as $unit) {
-                    $freeByLine[$unit['line']] = ($freeByLine[$unit['line']] ?? 0) + 1;
+            $take = function (int $index) use (&$units, &$freeByLine, &$options) {
+                $unit = $units[$index];
+                $key = $unit['split'] === null ? 'normal' : 'split:' . $unit['split'];
+                $freeByLine[$unit['line']][$key] ??= ['qty' => 0, 'price' => $unit['price'], 'split' => $unit['split']];
+                $freeByLine[$unit['line']][$key]['qty']++;
+                $options[$unit['menu_item_id']]['chosen']++;
+                array_splice($units, $index, 1);
+            };
+
+            foreach ($this->choiceCounts($freeChoices[$promo->id] ?? []) as $menuItemId => $want) {
+                for ($n = 0; $n < $want && $slots > 0; $n++) {
+                    // Porsi termurah dari menu yang diminta (harga bisa beda antar varian).
+                    $pick = null;
+                    foreach ($units as $u => $unit) {
+                        if ($unit['menu_item_id'] === $menuItemId
+                            && ($pick === null || $unit['price'] < $units[$pick]['price'])) {
+                            $pick = $u;
+                        }
+                    }
+                    if ($pick === null) {
+                        break; // menu yang dipilih sudah tidak ada di keranjang
+                    }
+                    $take($pick);
+                    $slots--;
                 }
             }
-            foreach ($freeByLine as $i => $qty) {
-                $splits[$i][] = $this->split($qty, 0.0, $original[$i], $promo);
-                $free[$i] -= $qty;
-                $record($promo, $qty, $original[$i] * $qty);
+
+            // Sisa jatah: porsi termurah lebih dulu ($units urut termahal).
+            while ($slots > 0 && $units) {
+                $take(count($units) - 1);
+                $slots--;
+            }
+            foreach ($freeByLine as $i => $taken) {
+                foreach ($taken as $t) {
+                    $qty = $t['qty'];
+                    if ($t['split'] === null) {
+                        $free[$i] -= $qty;
+                    } else {
+                        // Porsi yang sudah berharga khusus: kurangi porsi di split
+                        // itu dan tarik kembali potongan harga khususnya. Porsi ini
+                        // kembali "dimiliki" promo beli-gratis sepenuhnya, jadi
+                        // tidak dihitung hemat dua kali.
+                        $k = $t['split'];
+                        $splits[$i][$k]['quantity'] -= $qty;
+                        $specialId = $splits[$i][$k]['promo_id'];
+                        if (isset($applied[$specialId])) {
+                            $applied[$specialId]['units'] -= $qty;
+                            $applied[$specialId]['discount'] -= ($original[$i] - $t['price']) * $qty;
+                        }
+                        // Kuota harga khusus yang dilepas bisa dipakai porsi lain.
+                        if (isset($remaining[$specialId]) && $remaining[$specialId] !== PHP_INT_MAX) {
+                            $remaining[$specialId] += $qty;
+                        }
+                    }
+                    // Porsi ini batal dibayar seluruhnya, jadi potongan beli-gratis
+                    // dihitung dari harga normal — baik porsi tadinya harga normal
+                    // maupun harga khusus (potongan khususnya sudah ditarik di atas).
+                    // Dengan begitu jumlah potongan semua promo = selisih harga
+                    // normal dan yang dibayar, tanpa tumpang tindih.
+                    $splits[$i][] = $this->split($qty, 0.0, $original[$i], $promo);
+                    $record($promo, $qty, $original[$i] * $qty);
+                }
+            }
+            // Buang split harga khusus yang porsinya habis diambil jadi gratis.
+            foreach (array_keys($freeByLine) as $i) {
+                $splits[$i] = array_values(array_filter($splits[$i], fn ($sp) => $sp['quantity'] > 0));
             }
             $remaining[$promo->id] -= $sets * $get;
+
+            // Kalau ada lebih dari satu menu promo di keranjang, kasir boleh
+            // menunjuk porsi mana yang digratiskan.
+            if (count($options) > 1 && $freeSlots > 0) {
+                $choices[] = [
+                    'promo_id' => $promo->id,
+                    'name' => $promo->name,
+                    'free_slots' => $freeSlots,
+                    'buy_qty' => $buy,
+                    'free_qty' => $get,
+                    'sets' => $sets,
+                    'options' => array_values($options),
+                ];
+            }
         }
 
         // Promo manual yang dipilih tapi tidak berlaku sama sekali.
@@ -270,7 +402,25 @@ class PromoEngine
             'discount' => round(array_sum(array_column($applied, 'discount')), 2),
             'messages' => $messages,
             'quota' => array_values($quota),
+            'choices' => $choices,
         ];
+    }
+
+    /**
+     * Pilihan kasir (daftar menu_item_id, satu per porsi gratis) menjadi
+     * jumlah porsi per menu, urut sesuai urutan pilihan.
+     *
+     * @param  int[]  $ids
+     * @return array<int, int>
+     */
+    private function choiceCounts(array $ids): array
+    {
+        $counts = [];
+        foreach ($ids as $id) {
+            $id = (int) $id;
+            $counts[$id] = ($counts[$id] ?? 0) + 1;
+        }
+        return $counts;
     }
 
     /**
