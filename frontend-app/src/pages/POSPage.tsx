@@ -3033,7 +3033,7 @@ export default function POSPage() {
                 </div>
 
                 {/* Menu Grid */}
-                <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))] gap-3 md:gap-4">
                   {loading ? (
                     <div className="col-span-full text-center py-12">Memuat {pos.itemNoun}...</div>
                   ) : filteredItems.length === 0 ? (
@@ -3066,7 +3066,7 @@ export default function POSPage() {
         </div>
 
         {/* Right - Cart */}
-        <div className={`bg-card border-t md:border-t-0 md:border-l border-border flex flex-col shadow-lg md:shadow-none transition-all duration-300 md:static md:w-96 md:h-full md:z-auto md:inset-auto ${cartOpen ? 'fixed inset-0 z-50 w-full h-[100dvh]' : 'relative w-full h-auto'}`}>
+        <div className={`bg-card border-t md:border-t-0 md:border-l border-border flex flex-col shadow-lg md:shadow-none transition-all duration-300 md:static md:w-80 lg:w-[21rem] md:h-full md:z-auto md:inset-auto ${cartOpen ? 'fixed inset-0 z-50 w-full h-[100dvh]' : 'relative w-full h-auto'}`}>
           {/* Mobile: bar ringkas — total & Bayar tersembunyi, ketuk untuk membuka */}
           <button
             type="button"
@@ -3320,7 +3320,7 @@ export default function POSPage() {
 
           {/* Cart Items — basis 45% tinggi panel, jadi tetap terlihat berapa pun
               panjang ringkasan di bawahnya. */}
-          <div className="flex-1 basis-[45%] min-h-[9rem] overflow-y-auto p-4 space-y-3">
+          <div className="flex-1 basis-[52%] min-h-[10rem] overflow-y-auto p-3 md:p-4 space-y-2.5">
             {cart.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
                 {storeInfo.image ? (
@@ -3629,28 +3629,26 @@ export default function POSPage() {
 
           {/* Cart Summary */}
           {cart.length > 0 && (
-            <div className="p-3 md:p-4 border-t border-border bg-secondary/30 max-h-[55%] overflow-y-auto shrink-0">
+            <div className="p-3 md:p-4 border-t border-border bg-secondary/30 max-h-[48%] overflow-y-auto shrink-0">
               {/* Analisa modal keranjang: penjualan tanpa pajak, HPP, dan laba kotor.
                   Pajak tidak masuk hitungan karena bukan pendapatan toko. */}
-              <div className="space-y-1 md:space-y-2 mb-2 md:mb-4 rounded-lg bg-background/50 border border-border p-2.5">
-                <div className="flex justify-between text-xs md:text-sm">
-                  <span className="text-muted-foreground">Penjualan (tanpa pajak)</span>
-                  <span>{formatCurrency(cartTotal)}</span>
-                </div>
-                <div className="flex justify-between text-xs md:text-sm">
-                  <span className="text-muted-foreground">HPP / Modal</span>
-                  <span className="text-warning">{formatCurrency(cartCogs)}</span>
-                </div>
-                <div className="flex justify-between text-xs md:text-sm font-semibold border-t border-border pt-1.5">
+              {/* Analisa modal: dipadatkan jadi satu baris supaya tidak memakan
+                  ruang daftar menu; rinciannya tetap terbaca. */}
+              <div className="mb-2 rounded-lg bg-background/50 border border-border px-2.5 py-1.5 text-[11px] leading-tight">
+                <div className="flex justify-between font-semibold">
                   <span>Laba Kotor</span>
                   <span className="text-success">
                     {formatCurrency(cartProfit)}
                     {cartTotal > 0 && (
-                      <span className="ml-1 text-[10px] font-normal text-muted-foreground">
+                      <span className="ml-1 font-normal text-muted-foreground">
                         ({((cartProfit / cartTotal) * 100).toFixed(1)}%)
                       </span>
                     )}
                   </span>
+                </div>
+                <div className="flex justify-between text-muted-foreground">
+                  <span>Jual {formatCurrency(cartTotal)} (tanpa pajak)</span>
+                  <span className="text-warning">HPP {formatCurrency(cartCogs)}</span>
                 </div>
               </div>
               {/* Petunjuk / peringatan promo dari server, mis. "Tambah 1 porsi lagi — gratis 1" */}
@@ -3672,8 +3670,8 @@ export default function POSPage() {
               {cartPromoDiscount > 0 && (
                 <div className="mb-1 text-green-700 dark:text-green-400">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm flex items-center gap-1"><BadgePercent className="w-3.5 h-3.5" /> Hemat promo</span>
-                    <span className="font-semibold">-{formatCurrency(cartPromoDiscount)}</span>
+                    <span className="text-xs flex items-center gap-1"><BadgePercent className="w-3.5 h-3.5" /> Hemat promo</span>
+                    <span className="text-sm font-semibold">-{formatCurrency(cartPromoDiscount)}</span>
                   </div>
                   {/* Rincian per promo: kalau dua promo jalan bersamaan, kasir bisa
                       melihat angka mana datang dari promo yang mana. */}
@@ -3685,38 +3683,41 @@ export default function POSPage() {
                   ))}
                 </div>
               )}
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-sm font-medium">Subtotal Item</span>
-                <span className="font-semibold">
+              <div className="flex items-center justify-between mb-0.5">
+                <span className="text-xs font-medium">Subtotal Item</span>
+                <span className="text-sm font-semibold">
                   {formatCurrency(taxInclusive ? cartTotal : cartItemsTotal)}
                 </span>
               </div>
               {orderType === 'delivery' && deliveryInfo && (
-                <div className="flex items-center justify-between mb-1 text-blue-400">
-                  <span className="text-sm flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> Ongkir ({deliveryInfo.distance_km} km)</span>
-                  <span className="font-semibold">{formatCurrency(deliveryInfo.delivery_fee)}</span>
+                <div className="flex items-center justify-between mb-0.5 text-blue-400">
+                  <span className="text-xs flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> Ongkir ({deliveryInfo.distance_km} km)</span>
+                  <span className="text-sm font-semibold">{formatCurrency(deliveryInfo.delivery_fee)}</span>
                 </div>
               )}
               {cartTax > 0 && (
                 <>
-                  <div className="flex items-center justify-between mb-0.5 text-amber-600">
-                    <span className="text-sm flex items-center gap-1"><Receipt className="w-3.5 h-3.5" /> {taxLabel}</span>
-                    <span className="font-semibold">{formatCurrency(cartTax)}</span>
+                  <div className="flex items-center justify-between text-amber-600">
+                    <span className="text-xs flex items-center gap-1"><Receipt className="w-3.5 h-3.5" /> {taxLabel}</span>
+                    <span className="text-sm font-semibold">{formatCurrency(cartTax)}</span>
                   </div>
-                  <p className="text-[10px] text-muted-foreground mb-1 leading-tight">
-                    {taxInclusive ? 'Sudah termasuk dalam harga menu' : 'Dihitung sekali dari total nota, di atas harga menu'}
+                  <p className="text-[10px] text-muted-foreground mb-0.5 leading-tight">
+                    {taxInclusive ? 'Sudah termasuk harga menu' : 'Sekali dari total nota, di atas harga menu'}
                   </p>
                 </>
               )}
               {cartParkingActive && (
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-sm flex items-center gap-1"><SquareParking className="w-3.5 h-3.5" /> Parkir ({summarizeVehiclesText(parkingVehicles)})</span>
-                  <span className="font-semibold">{cartParkingFee ? formatCurrency(cartParkingFee) : 'Gratis'}</span>
+                <div className="flex items-center justify-between mb-0.5">
+                  <span className="text-xs flex items-center gap-1 min-w-0">
+                    <SquareParking className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Parkir ({summarizeVehiclesText(parkingVehicles)})</span>
+                  </span>
+                  <span className="text-sm font-semibold shrink-0">{cartParkingFee ? formatCurrency(cartParkingFee) : 'Gratis'}</span>
                 </div>
               )}
-              <div className="flex items-center justify-between border-t border-border pt-2 mt-1">
-                <span className="font-bold text-sm">Total</span>
-                <span className="text-xl md:text-2xl font-bold">{formatCurrency(cartGrandTotal)}</span>
+              <div className="flex items-center justify-between gap-2 border-t border-border pt-1.5 mt-1">
+                <span className="font-bold text-sm shrink-0">Total</span>
+                <span className="text-xl font-bold tabular-nums">{formatCurrency(cartGrandTotal)}</span>
               </div>
               {selectedMember && !editingOrderId && !addToOrderId && (
                 <div className="mb-3 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 space-y-0.5">
@@ -3738,7 +3739,7 @@ export default function POSPage() {
                 </button>
               )}
               <button
-                className="btn-accent w-full py-3 md:py-4 text-base md:text-lg font-semibold"
+                className="btn-accent w-full mt-2 py-2.5 md:py-3 text-base font-semibold"
                 onClick={() => {
                   if (editingOrderId) {
                     handleCheckout('paid');

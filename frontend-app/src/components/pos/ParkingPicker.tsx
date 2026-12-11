@@ -46,50 +46,59 @@ export function ParkingPicker({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="w-full flex items-center justify-between gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-sm text-muted-foreground hover:bg-secondary/50"
+        className="w-full flex items-center justify-between gap-2 rounded-lg border border-dashed border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-secondary/50"
       >
-        <span className="flex items-center gap-2"><SquareParking className="w-4 h-4" />Bawa kendaraan? Tambah parkir</span>
-        <Plus className="w-4 h-4" />
+        <span className="flex items-center gap-1.5"><SquareParking className="w-3.5 h-3.5" />Bawa kendaraan? Tambah parkir</span>
+        <Plus className="w-3.5 h-3.5" />
       </button>
     );
   }
 
   return (
-    <div className="rounded-lg border border-border bg-background p-2.5 space-y-2">
+    <div className="rounded-lg border border-border bg-background px-2.5 py-2 space-y-1.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-sm font-medium">
-          <SquareParking className="w-4 h-4 text-primary" />Parkir
+        <span className="flex items-center gap-1.5 text-xs font-semibold">
+          <SquareParking className="w-3.5 h-3.5 text-primary" />Parkir
         </span>
-        <span className="flex items-center gap-2">
-          {value.length > 0 && <span className="text-sm font-semibold">{formatCurrency(total)}</span>}
-          {value.length === 0 && (
-            <button type="button" onClick={() => setOpen(false)} className="p-1 rounded hover:bg-secondary" aria-label="Tutup parkir">
-              <X className="w-4 h-4" />
-            </button>
-          )}
+        <span className="flex items-center gap-1.5">
+          {total > 0 && <span className="text-xs font-semibold">{formatCurrency(total)}</span>}
+          <button
+            type="button"
+            onClick={() => { if (value.length > 0) onChange([]); setOpen(false); }}
+            title={value.length > 0 ? 'Hapus parkir dari bon ini' : 'Tutup'}
+            className="p-0.5 rounded hover:bg-secondary text-muted-foreground"
+            aria-label="Tutup parkir"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </span>
       </div>
 
-      <div className="grid grid-cols-3 gap-1.5">
+      {/* Satu baris per jenis kendaraan: hemat tempat, tetap jelas. */}
+      <div className="space-y-1">
         {KINDS.map(({ kind, icon: Icon, hint }) => {
           const n = count(kind);
           return (
-            <div key={kind} className={`rounded-lg border p-1.5 text-center ${n > 0 ? 'border-primary bg-primary/5' : 'border-border'}`}>
-              <div className="flex items-center justify-center gap-1 text-xs font-medium">
-                <Icon className="w-3.5 h-3.5" />{VEHICLE_LABEL[kind]}
-              </div>
-              <div className="text-[10px] text-muted-foreground">{hint(fees)}</div>
-              <div className="mt-1 flex items-center justify-between">
+            <div
+              key={kind}
+              className={`flex items-center gap-2 rounded-md px-1.5 py-0.5 ${n > 0 ? 'bg-primary/10' : ''}`}
+            >
+              <Icon className={`w-3.5 h-3.5 shrink-0 ${n > 0 ? 'text-primary' : 'text-muted-foreground'}`} />
+              <span className="flex-1 min-w-0 text-xs truncate">
+                <span className={n > 0 ? 'font-semibold' : ''}>{VEHICLE_LABEL[kind]}</span>
+                <span className="text-muted-foreground"> · {hint(fees)}</span>
+              </span>
+              <div className="flex items-center gap-0.5 shrink-0">
                 <button type="button" onClick={() => remove(kind)} disabled={n === 0}
-                  className="h-7 w-7 rounded-md border border-border flex items-center justify-center disabled:opacity-30 hover:bg-secondary"
+                  className="h-6 w-6 rounded border border-border flex items-center justify-center disabled:opacity-30 hover:bg-secondary"
                   aria-label={`Kurangi ${VEHICLE_LABEL[kind]}`}>
-                  <Minus className="w-3.5 h-3.5" />
+                  <Minus className="w-3 h-3" />
                 </button>
-                <span className="text-sm font-bold tabular-nums">{n}</span>
+                <span className={`w-5 text-center text-xs font-bold tabular-nums ${n > 0 ? '' : 'text-muted-foreground'}`}>{n}</span>
                 <button type="button" onClick={() => add(kind)}
-                  className="h-7 w-7 rounded-md border border-border flex items-center justify-center hover:bg-secondary"
+                  className="h-6 w-6 rounded border border-border flex items-center justify-center hover:bg-secondary"
                   aria-label={`Tambah ${VEHICLE_LABEL[kind]}`}>
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-3 h-3" />
                 </button>
               </div>
             </div>
