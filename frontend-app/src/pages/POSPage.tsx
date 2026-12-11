@@ -3318,8 +3318,9 @@ export default function POSPage() {
             )}
           </div>
 
-          {/* Cart Items */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          {/* Cart Items — basis 45% tinggi panel, jadi tetap terlihat berapa pun
+              panjang ringkasan di bawahnya. */}
+          <div className="flex-1 basis-[45%] min-h-[9rem] overflow-y-auto p-4 space-y-3">
             {cart.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
                 {storeInfo.image ? (
@@ -3353,6 +3354,9 @@ export default function POSPage() {
                           )}
                           {item.is_bonus && (
                             <span className="px-1.5 py-0.5 rounded bg-green-600 text-white text-[10px] font-bold uppercase">🎁 Bonus</span>
+                          )}
+                          {pos.perItemTakeaway && item.is_takeaway && (
+                            <span className="px-1.5 py-0.5 rounded bg-orange-500 text-white text-[10px] font-bold uppercase">Bungkus</span>
                           )}
                         </h4>
                         {item.is_bonus ? (
@@ -3402,13 +3406,14 @@ export default function POSPage() {
                     <div className="flex items-center gap-2 mb-3">
                       {pos.perItemTakeaway && <button
                         onClick={() => toggleCartTakeaway(cartKey)}
-                        className={`p-1.5 rounded-md flex items-center gap-1.5 text-xs font-medium transition-colors ${item.is_takeaway
-                          ? 'bg-primary text-primary-foreground'
-                          : 'bg-background hover:bg-secondary border border-border text-muted-foreground'
+                        className={`h-8 px-2.5 shrink-0 rounded-md flex items-center gap-1.5 text-xs font-semibold border transition-colors active:scale-95 ${item.is_takeaway
+                          ? 'bg-orange-500 border-orange-500 text-white hover:bg-orange-600'
+                          : 'bg-background hover:bg-secondary border-border text-muted-foreground'
                           }`}
-                        title={item.is_takeaway ? "Dibungkus" : "Makan di tempat"}
+                        title={item.is_takeaway ? 'Dibungkus — klik untuk makan di tempat' : 'Makan di tempat — klik untuk dibungkus'}
+                        aria-pressed={!!item.is_takeaway}
                       >
-                        {item.is_takeaway ? <ShoppingBag className="w-3 h-3" /> : <Utensils className="w-3 h-3" />}
+                        {item.is_takeaway ? <ShoppingBag className="w-4 h-4" /> : <Utensils className="w-4 h-4" />}
                         {item.is_takeaway ? 'Bungkus' : 'Makan'}
                       </button>}
 
@@ -3417,7 +3422,7 @@ export default function POSPage() {
                           <MessageSquare className="w-3 h-3 text-muted-foreground" />
                         </div>
                         <Input
-                          className="h-7 text-xs pl-7 bg-background border-border"
+                          className="h-8 text-xs pl-7 bg-background border-border"
                           placeholder="Catatan..."
                           value={item.note || ''}
                           onChange={(e) => updateCartNote(cartKey, e.target.value)}
@@ -3624,7 +3629,7 @@ export default function POSPage() {
 
           {/* Cart Summary */}
           {cart.length > 0 && (
-            <div className="p-3 md:p-4 border-t border-border bg-secondary/30">
+            <div className="p-3 md:p-4 border-t border-border bg-secondary/30 max-h-[55%] overflow-y-auto shrink-0">
               {/* Analisa modal keranjang: penjualan tanpa pajak, HPP, dan laba kotor.
                   Pajak tidak masuk hitungan karena bukan pendapatan toko. */}
               <div className="space-y-1 md:space-y-2 mb-2 md:mb-4 rounded-lg bg-background/50 border border-border p-2.5">
