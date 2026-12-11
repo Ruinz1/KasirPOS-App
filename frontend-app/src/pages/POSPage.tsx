@@ -3627,13 +3627,14 @@ export default function POSPage() {
             )}
           </div>
 
-          {/* Cart Summary */}
+          {/* Cart Summary — rincian bisa digulung, tapi Total & tombol Bayar
+              tetap menempel di bawah panel supaya tidak ikut terdorong turun. */}
           {cart.length > 0 && (
-            <div className="p-3 md:p-4 border-t border-border bg-secondary/30 max-h-[48%] overflow-y-auto shrink-0">
-              {/* Analisa modal keranjang: penjualan tanpa pajak, HPP, dan laba kotor.
-                  Pajak tidak masuk hitungan karena bukan pendapatan toko. */}
-              {/* Analisa modal: dipadatkan jadi satu baris supaya tidak memakan
-                  ruang daftar menu; rinciannya tetap terbaca. */}
+            <div className="border-t border-border bg-secondary/30 shrink-0 flex flex-col max-h-[48%]">
+            <div className="p-3 md:p-4 pb-2 overflow-y-auto min-h-0">
+              {/* Analisa modal: penjualan tanpa pajak, HPP, dan laba kotor. Pajak
+                  tidak masuk hitungan karena bukan pendapatan toko. Dipadatkan
+                  jadi dua baris supaya tidak memakan ruang daftar menu. */}
               <div className="mb-2 rounded-lg bg-background/50 border border-border px-2.5 py-1.5 text-[11px] leading-tight">
                 <div className="flex justify-between font-semibold">
                   <span>Laba Kotor</span>
@@ -3715,19 +3716,23 @@ export default function POSPage() {
                   <span className="text-sm font-semibold shrink-0">{cartParkingFee ? formatCurrency(cartParkingFee) : 'Gratis'}</span>
                 </div>
               )}
-              <div className="flex items-center justify-between gap-2 border-t border-border pt-1.5 mt-1">
-                <span className="font-bold text-sm shrink-0">Total</span>
-                <span className="text-xl font-bold tabular-nums">{formatCurrency(cartGrandTotal)}</span>
-              </div>
               {selectedMember && !editingOrderId && !addToOrderId && (
-                <div className="mb-3 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 space-y-0.5">
+                <div className="mt-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 space-y-0.5">
                   <p>+<strong>{Math.floor(cartGrandTotal / 10000)}</strong> poin akan didapat dari transaksi ini</p>
                   {selectedReward && <p className="text-green-700">Redeem: -{selectedReward.points_required} poin untuk <strong>{selectedReward.name}</strong></p>}
                 </div>
               )}
+            </div>
+
+            {/* Batang bayar: selalu terlihat, tidak ikut tergulung. */}
+            <div className="shrink-0 border-t border-border bg-card px-3 md:px-4 py-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-sm shrink-0">Total</span>
+                <span className="text-xl font-bold tabular-nums">{formatCurrency(cartGrandTotal)}</span>
+              </div>
               {(editingOrderId || addToOrderId) && (
                 <button
-                  className="w-full py-2 mb-2 text-sm text-muted-foreground hover:text-destructive transition-colors"
+                  className="w-full py-1 text-xs text-muted-foreground hover:text-destructive transition-colors"
                   onClick={() => {
                     setEditingOrderId(null);
                     setAddToOrderId(null);
@@ -3739,7 +3744,7 @@ export default function POSPage() {
                 </button>
               )}
               <button
-                className="btn-accent w-full mt-2 py-2.5 md:py-3 text-base font-semibold"
+                className="btn-accent w-full py-2.5 md:py-3 text-base font-semibold"
                 onClick={() => {
                   if (editingOrderId) {
                     handleCheckout('paid');
@@ -3753,6 +3758,7 @@ export default function POSPage() {
               >
                 {editingOrderId ? 'Update Pesanan' : addToOrderId ? 'Simpan Tambahan' : 'Bayar'}
               </button>
+            </div>
             </div>
           )}
           </div>
