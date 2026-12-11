@@ -3665,9 +3665,19 @@ export default function POSPage() {
                 </div>
               )}
               {cartPromoDiscount > 0 && (
-                <div className="flex items-center justify-between mb-1 text-green-700 dark:text-green-400">
-                  <span className="text-sm flex items-center gap-1"><BadgePercent className="w-3.5 h-3.5" /> Hemat promo</span>
-                  <span className="font-semibold">-{formatCurrency(cartPromoDiscount)}</span>
+                <div className="mb-1 text-green-700 dark:text-green-400">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm flex items-center gap-1"><BadgePercent className="w-3.5 h-3.5" /> Hemat promo</span>
+                    <span className="font-semibold">-{formatCurrency(cartPromoDiscount)}</span>
+                  </div>
+                  {/* Rincian per promo: kalau dua promo jalan bersamaan, kasir bisa
+                      melihat angka mana datang dari promo yang mana. */}
+                  {(promo.preview?.applied?.length ?? 0) > 1 && promo.preview!.applied.map(a => (
+                    <div key={a.promo_id} className="flex items-center justify-between text-[11px] pl-5">
+                      <span className="truncate text-muted-foreground">{a.name}</span>
+                      <span className="shrink-0">-{formatCurrency(a.discount)}</span>
+                    </div>
+                  ))}
                 </div>
               )}
               <div className="flex items-center justify-between mb-1">
