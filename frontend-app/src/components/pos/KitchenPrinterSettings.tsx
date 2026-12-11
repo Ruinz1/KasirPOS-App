@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { CheckCircle2, Download, Loader2, Printer, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, Download, Loader2, Printer, Receipt, RefreshCw, ShieldCheck, Users, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import {
     type KitchenCategory,
@@ -20,6 +20,7 @@ import {
 } from '@/lib/kitchenPrinterMap';
 import { listPrinters, printRaw, qzErrorMessage, tryConnectQz } from '@/lib/qzPrinter';
 import { buildTestTicket } from '@/lib/escposKitchenTicket';
+import { buildCustomerTestReceipt } from '@/lib/escposCustomerReceipt';
 
 interface Props {
     open: boolean;
@@ -33,6 +34,9 @@ interface Props {
 
 /** Nilai Select untuk "tidak dipilih" (Radix Select tidak menerima string kosong). */
 const NONE = '__none__';
+
+/** Label nota uji saat mode gabung. */
+const SINGLE_LABEL = 'Semua menu';
 
 interface GroupRow {
     key: string;
@@ -107,7 +111,12 @@ export function KitchenPrinterSettings({ open, onOpenChange, storeKey, storeIdPa
     // Printer yang tersimpan tapi tidak terdeteksi (mis. Bluetooth belum nyala)
     // tetap ditampilkan supaya pilihannya tidak hilang diam-diam.
     const printerOptions = useMemo(() => {
-        const saved = [...Object.values(config.groups), config.fallback].filter(Boolean);
+        const saved = [
+            ...Object.values(config.groups),
+            config.fallback,
+            config.kitchenPrinter,
+            config.customerPrinter,
+        ].filter(Boolean);
         return Array.from(new Set([...printers, ...saved]));
     }, [printers, config]);
 
@@ -132,6 +141,18 @@ export function KitchenPrinterSettings({ open, onOpenChange, storeKey, storeIdPa
         }
     };
 
+    const testCustomerPrint = async (printer: string) => {
+        setTesting(`${printer}customer`);
+        try {
+            await printRaw(printer, buildCustomerTestReceipt(printer, config.customerPaperWidth));
+            toast.success(`Struk uji dikirim ke ${printer}`);
+        } catch (err) {
+            toast.error(`${printer}: ${qzErrorMessage(err)}`);
+        } finally {
+            setTesting(null);
+        }
+    };
+
     /** Unduh sertifikat sebagai override.crt untuk dipasang di folder QZ Tray. */
     const downloadCertificate = () => {
         if (!certificate) return;
@@ -146,7 +167,7 @@ export function KitchenPrinterSettings({ open, onOpenChange, storeKey, storeIdPa
     const save = () => {
         saveKitchenPrinterConfig(storeKey, config);
         onSaved?.(config);
-        toast.success('Pengaturan printer dapur disimpan di laptop ini');
+        toast.success('Pengaturan printer disimpan di laptop ini');
         onOpenChange(false);
     };
 
@@ -171,11 +192,11 @@ export function KitchenPrinterSettings({ open, onOpenChange, storeKey, storeIdPa
             <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                     <DialogTitle className="flex items-center gap-2">
-                        <Printer className="w-5 h-5" /> Printer Dapur
+                        <Printer className="w-5 h-5" /> Pengaturan Printer
                     </DialogTitle>
                     <DialogDescription>
-                        Nota dapur tiap bagian dikirim langsung ke printernya, tanpa dialog print.
-                        Pengaturan ini tersimpan di laptop ini saja.
+                        Atur printer dapur dan printer struk pelanggan. Nota dikirim langsung ke
+                        printernya tanpa dialog print. Pengaturan ini tersimpan di laptop ini saja.
                     </DialogDescription>
                 </DialogHeader>
 
@@ -231,6 +252,11 @@ export function KitchenPrinterSettings({ open, onOpenChange, storeKey, storeIdPa
                     )
                 )}
 
+                <div className="flex items-center gap-2 pt-1 border-t">
+                    <Printer className="w-4 h-4 text-muted-foreground" />
+                    <p className="text-sm font-semibold">Nota dapur</p>
+                </div>
+
                 <div className="flex items-center justify-between gap-3">
                     <Label htmlFor="kp-enabled" className="text-sm">
                         Cetak nota dapur lewat QZ Tray
@@ -260,6 +286,39 @@ export function KitchenPrinterSettings({ open, onOpenChange, storeKey, storeIdPa
                     />
                 </div>
 
+                {/* Dapur satu tempat vs dapur terpisah per bagian. */}
+                <div className="space-y-1.5">
+                    <Label className="text-sm">Cara memecah nota dapur</Label>
+                    <div className="grid grid-cols-2 gap-2">
+                        <button
+                            type="button"
+                            disabled={!config.enabled}
+                            onClick={() => setConfig(prev => ({ ...prev, mode: 'single' }))}
+                            className={`rounded-lg border p-2.5 text-left transition-colors disabled:opacity-50 ${
+                                config.mode === 'single' ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
+                            }`}
+                        >
+                            <span className="block text-xs font-semibold">Satu nota, semua menu</span>
+                            <span className="block text-[11px] text-muted-foreground mt-0.5">
+                                Semua pesanan jadi 1 nota ke 1 printer dapur.
+                            </span>
+                        </button>
+                        <button
+                            type="button"
+                            disabled={!config.enabled}
+                            onClick={() => setConfig(prev => ({ ...prev, mode: 'group' }))}
+                            className={`rounded-lg border p-2.5 text-left transition-colors disabled:opacity-50 ${
+                                config.mode === 'group' ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'
+                            }`}
+                        >
+                            <span className="block text-xs font-semibold">Pisah per bagian</span>
+                            <span className="block text-[11px] text-muted-foreground mt-0.5">
+                                Tiap warna kategori punya printer sendiri.
+                            </span>
+                        </button>
+                    </div>
+                </div>
+
                 <div className="flex items-center justify-between gap-3">
                     <Label className="text-sm">Lebar kertas</Label>
                     <div className="flex gap-1">
@@ -277,6 +336,33 @@ export function KitchenPrinterSettings({ open, onOpenChange, storeKey, storeIdPa
                     </div>
                 </div>
 
+                {config.mode === 'single' ? (
+                    <div className="space-y-1.5">
+                        <p className="text-sm font-medium">Printer dapur</p>
+                        <p className="text-xs text-muted-foreground">
+                            Semua menu dicetak di satu nota ke printer ini.
+                        </p>
+                        <div className="flex gap-2">
+                            <div className="flex-1">
+                                {printerSelect(
+                                    config.kitchenPrinter,
+                                    (v) => setConfig(prev => ({ ...prev, kitchenPrinter: v === NONE ? '' : v })),
+                                    'Dialog print browser',
+                                )}
+                            </div>
+                            <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-9"
+                                disabled={!config.kitchenPrinter || status !== 'connected' || testing !== null}
+                                onClick={() => testPrint(config.kitchenPrinter, SINGLE_LABEL)}
+                            >
+                                {testing === config.kitchenPrinter + SINGLE_LABEL ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Tes'}
+                            </Button>
+                        </div>
+                    </div>
+                ) : (
+                <>
                 <div className="space-y-2">
                     <p className="text-sm font-medium">Printer per bagian dapur</p>
                     {rows.map(row => {
@@ -317,6 +403,97 @@ export function KitchenPrinterSettings({ open, onOpenChange, storeKey, storeIdPa
                     </p>
                     {printerSelect(config.fallback, (v) => setConfig(prev => ({ ...prev, fallback: v === NONE ? '' : v })), 'Tidak ada (dialog print browser)')}
                 </div>
+                </>
+                )}
+
+                {/* Nota pelanggan */}
+                <div className="flex items-center gap-2 pt-2 border-t">
+                    <Users className="w-4 h-4 text-muted-foreground" />
+                    <p className="text-sm font-semibold">Nota pelanggan (struk)</p>
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                    <Label htmlFor="cp-enabled" className="text-sm">
+                        Cetak struk lewat QZ Tray
+                        <span className="block text-xs text-muted-foreground font-normal">
+                            Matikan untuk kembali ke dialog print browser.
+                        </span>
+                    </Label>
+                    <Switch
+                        id="cp-enabled"
+                        checked={config.customerEnabled}
+                        onCheckedChange={(v) => setConfig(prev => ({ ...prev, customerEnabled: v }))}
+                    />
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                    <Label htmlFor="cp-auto" className="text-sm">
+                        Cetak otomatis saat pesanan baru disimpan
+                        <span className="block text-xs text-muted-foreground font-normal">
+                            Struk langsung keluar di printer kasir untuk diberikan ke pelanggan.
+                        </span>
+                    </Label>
+                    <Switch
+                        id="cp-auto"
+                        checked={config.customerAutoPrint}
+                        disabled={!config.customerEnabled}
+                        onCheckedChange={(v) => setConfig(prev => ({ ...prev, customerAutoPrint: v }))}
+                    />
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                    <Label className="text-sm">Lebar kertas struk</Label>
+                    <div className="flex gap-1">
+                        {([58, 80] as const).map(w => (
+                            <Button
+                                key={w}
+                                size="sm"
+                                variant={config.customerPaperWidth === w ? 'default' : 'outline'}
+                                className="h-8"
+                                onClick={() => setConfig(prev => ({ ...prev, customerPaperWidth: w }))}
+                            >
+                                {w} mm
+                            </Button>
+                        ))}
+                    </div>
+                </div>
+
+                <div className="space-y-1.5">
+                    <p className="text-sm font-medium flex items-center gap-1.5">
+                        <Receipt className="w-3.5 h-3.5" /> Printer struk pelanggan
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                        Biasanya printer di meja kasir, beda dari printer dapur.
+                    </p>
+                    <div className="flex gap-2">
+                        <div className="flex-1">
+                            {printerSelect(
+                                config.customerPrinter,
+                                (v) => setConfig(prev => ({ ...prev, customerPrinter: v === NONE ? '' : v })),
+                                'Dialog print browser',
+                            )}
+                        </div>
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-9"
+                            disabled={!config.customerPrinter || status !== 'connected' || testing !== null}
+                            onClick={() => testCustomerPrint(config.customerPrinter)}
+                        >
+                            {testing === config.customerPrinter + 'customer' ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Tes'}
+                        </Button>
+                    </div>
+                </div>
+
+                {/* Peringatan kalau dapur dan pelanggan memakai printer yang sama. */}
+                {config.customerPrinter && config.customerPrinter === (
+                    config.mode === 'single' ? config.kitchenPrinter : config.fallback
+                ) && (
+                    <p className="text-xs rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+                        Printer dapur dan printer struk pelanggan sama, jadi kedua nota keluar di
+                        tempat yang sama. Pilih printer berbeda agar nota dapur dan struk terpisah.
+                    </p>
+                )}
 
                 <div className="flex gap-2 pt-2">
                     <Button variant="outline" className="flex-1" onClick={() => onOpenChange(false)}>Batal</Button>

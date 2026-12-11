@@ -134,8 +134,22 @@ export async function printKitchenViaQz({
         return false;
     }
 
-    const groups = groupByKitchenCategory(items, it => it.menu_item);
-    const showLabel = shouldShowGroups(groups);
+    // Mode gabung: semua menu jadi SATU nota ke satu printer dapur — dipakai
+    // outlet yang dapurnya satu tempat, jadi tidak perlu memetakan warna.
+    const allGroups = groupByKitchenCategory(items, it => it.menu_item);
+    const groups: KitchenGroup<KitchenItemLike>[] = config.mode === 'single'
+        ? [{
+            key: 'all',
+            name: 'Semua menu',
+            color: '',
+            sortOrder: 0,
+            // Nama kategori tetap dibawa supaya item tetap dikelompokkan per
+            // kategori di dalam satu nota — dapur masih bisa memilahnya.
+            categoryNames: [...new Set(allGroups.flatMap(g => g.categoryNames))],
+            items,
+        }]
+        : allGroups;
+    const showLabel = config.mode === 'single' ? false : shouldShowGroups(groups);
     const toBrowser: string[] = [];
     const printed: string[] = [];
 

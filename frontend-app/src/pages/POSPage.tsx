@@ -70,6 +70,7 @@ import { usePromoCart } from '@/hooks/usePromoCart';
 import { quotaUnitLabel, type FreeChoices, type SelectedPromo } from '@/lib/promo';
 import { loadKitchenPrinterConfig, type KitchenPrinterConfig } from '@/lib/kitchenPrinterMap';
 import { kitchenOrderInfo, printKitchenViaQz as printKitchenTicketsViaQz } from '@/lib/kitchenQzPrint';
+import { printCustomerViaQz as printCustomerReceiptViaQz } from '@/lib/customerQzPrint';
 
 
 
@@ -1417,6 +1418,12 @@ export default function POSPage() {
           printKitchenViaQz(response.data.items ?? [], response.data, false, { browserFallback: false });
         }
 
+        // Struk pelanggan keluar di printer kasir pada saat yang sama, jadi
+        // pesanan yang keliru langsung ketahuan di dapur maupun di pelanggan.
+        if (!manualMode && kitchenPrinterConfig.customerEnabled && kitchenPrinterConfig.customerAutoPrint) {
+          printCustomerViaQz(response.data, { silent: true });
+        }
+
         if (opts.splitPerPerson) {
           setSplitOrder({ id: response.data.id, label: `#${response.data.daily_number}` });
           return;
@@ -1593,6 +1600,10 @@ export default function POSPage() {
       const handled = await printKitchenViaQz(kitchenItemsToPrint, currentOrder, addedItemsForPrint.length > 0);
       if (handled) return;
     }
+    // Struk pelanggan: langsung ke printer kasir kalau sudah diatur.
+    if (receiptMode !== 'kitchen' && currentOrder && await printCustomerViaQz(currentOrder)) {
+      return;
+    }
     printReceipt();
   };
 
@@ -1614,6 +1625,34 @@ export default function POSPage() {
     isAddition,
     browserFallback: browserFallback ? printGroupsViaBrowser : undefined,
   });
+
+  /** Ringkasan untuk tombol pengaturan printer: mana yang sudah lewat QZ Tray. */
+  const printerStatusLabel = (() => {
+    const aktif: string[] = [];
+    if (kitchenPrinterConfig.enabled) aktif.push('dapur');
+    if (kitchenPrinterConfig.customerEnabled && kitchenPrinterConfig.customerPrinter) aktif.push('pelanggan');
+    return aktif.length > 0
+      ? `Printer ${aktif.join(' & ')}: QZ Tray aktif · Atur`
+      : 'Atur printer dapur & struk pelanggan (QZ Tray)';
+  })();
+
+  /**
+   * Cetak struk pelanggan lewat QZ Tray ke printer kasir.
+   * false = QZ tidak dipakai / gagal, pemanggil cetak lewat dialog browser.
+   */
+  const printCustomerViaQz = (order: any, { silent = false }: { silent?: boolean } = {}): Promise<boolean> =>
+    printCustomerReceiptViaQz({
+      storeKey: printerStoreKey,
+      order,
+      ctx: {
+        storeName: storeInfo.name,
+        storeAddress: storeInfo.address,
+        cashierName: user?.name,
+        tableNumber: orderTableNumber(order),
+        footerNote: null,
+      },
+      silent,
+    });
 
   /**
    * Cetak tiap bagian dapur sebagai nota terpisah, satu per satu.
@@ -4364,15 +4403,13 @@ export default function POSPage() {
                   Cetak Terpisah ({kitchenReceiptGroups.length} bagian)
                 </button>
               )}
-              {receiptMode === 'kitchen' && (
-                <button
-                  className="w-full flex items-center justify-center gap-1.5 text-xs text-muted-foreground hover:text-foreground py-1"
-                  onClick={() => setShowKitchenPrinterSettings(true)}
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  {kitchenPrinterConfig.enabled ? 'Printer dapur: QZ Tray aktif · Atur' : 'Atur printer per bagian dapur (QZ Tray)'}
-                </button>
-              )}
+              <button
+                className="w-full flex items-center justify-center gap-1.5 text-xs text-muted-foreground hover:text-foreground py-1"
+                onClick={() => setShowKitchenPrinterSettings(true)}
+              >
+                <Printer className="w-3.5 h-3.5" />
+                {printerStatusLabel}
+              </button>
               <div className="flex gap-3">
                 <button
                   className="btn-outline flex-1"

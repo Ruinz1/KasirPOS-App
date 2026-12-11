@@ -1,16 +1,29 @@
-# Printer Dapur per Bagian (QZ Tray)
+# Printer Dapur & Struk Pelanggan (QZ Tray)
 
-Nota dapur bisa dikirim otomatis ke printer yang berbeda per bagian dapur,
-misalnya nota **Bakso** ke Printer A dan nota **Nasi Goreng** ke Printer B,
-tanpa dialog print browser.
+Begitu kasir menyimpan pesanan, nota bisa langsung keluar di **dua tempat berbeda**
+tanpa dialog print browser:
+
+- **Nota dapur** di printer dapur, untuk dimasak.
+- **Struk pelanggan** di printer kasir, untuk diberikan ke pembeli.
+
+Karena keduanya keluar bersamaan dari pesanan yang sama, perbedaan pesanan langsung
+terlihat dan bisa dibetulkan saat itu juga.
 
 Cara kerjanya: web POS mengirim nota ke **QZ Tray**, aplikasi kecil yang berjalan
 di laptop kasir. QZ Tray lalu meneruskannya ke printer Windows sesuai nama.
 
 ```
-Web POS (browser) ──► QZ Tray (laptop kasir) ──► "Printer Bakso"  (Bluetooth)
-                                              └─► "Printer Nasgor" (Bluetooth)
+                              ┌─► "Printer Dapur" ──► nota dapur (untuk dimasak)
+Web POS ──► QZ Tray (laptop) ─┤
+                              └─► "Printer Kasir" ──► struk (untuk pelanggan)
 ```
+
+Nota dapur sendiri bisa diatur dua cara:
+
+| Mode | Hasil | Cocok untuk |
+|---|---|---|
+| **Satu nota, semua menu** | 1 nota berisi semua pesanan ke 1 printer dapur | Dapur di satu tempat |
+| **Pisah per bagian** | 1 nota per warna kategori, tiap bagian punya printer sendiri | Dapur terpisah (mis. bakso & minuman beda tempat) |
 
 Kalau QZ Tray tidak berjalan, POS otomatis kembali ke cara lama (dialog print browser).
 
@@ -45,36 +58,64 @@ Ulangi langkah di atas untuk printer kedua.
 ## 3. Atur printer di POS
 
 1. Buka halaman **Kasir**. Klik ikon **🖨 Printer** di kanan atas, atau tombol
-   *"Atur printer per bagian dapur"* di tab **Nota Dapur**.
+   *"Atur printer dapur & struk pelanggan"* di bawah nota.
 2. Kalau muncul popup dari QZ Tray yang menanyakan apakah situs ini boleh mencetak,
    klik **Allow**. Lihat bagian 4 kalau popup ini ingin dihilangkan.
 3. Status harus berbunyi **"QZ Tray terhubung · N printer terdeteksi"**.
-4. Lakukan pengaturan berikut:
-   - Nyalakan **Cetak nota dapur lewat QZ Tray**.
-   - Pilih printer untuk tiap bagian. Bagian dibentuk dari **warna** Kategori Dapur,
-     misalnya Merah (Bakso) → Printer Bakso dan Oranye (Nasi Goreng) → Printer Nasgor.
-   - **Printer cadangan** dipakai untuk bagian yang belum diberi printer.
-   - Pilih lebar kertas, **58 mm** atau **80 mm**.
-   - Nyalakan **Cetak otomatis saat pesanan baru disimpan** kalau nota dapur harus langsung
-     keluar setiap kali kasir menyimpan pesanan.
-5. Klik **Tes** di setiap bagian, lalu pastikan nota uji keluar di printer yang benar.
-6. Klik **Simpan**.
+
+### Nota dapur
+
+- Nyalakan **Cetak nota dapur lewat QZ Tray**.
+- Pilih **cara memecah nota dapur**:
+  - **Satu nota, semua menu** — pilih satu **Printer dapur**. Semua pesanan jadi
+    satu nota. Tidak perlu mengatur warna apa pun.
+  - **Pisah per bagian** — pilih printer untuk tiap bagian. Bagian dibentuk dari
+    **warna** Kategori Dapur, misalnya Merah (Bakso) → Printer Bakso dan
+    Oranye (Nasi Goreng) → Printer Nasgor. **Printer cadangan** dipakai untuk
+    bagian yang belum diberi printer.
+- Pilih lebar kertas, **58 mm** atau **80 mm**.
+- Nyalakan **Cetak otomatis saat pesanan baru disimpan** kalau nota dapur harus
+  langsung keluar setiap kali kasir menyimpan pesanan.
+
+### Nota pelanggan (struk)
+
+- Nyalakan **Cetak struk lewat QZ Tray**.
+- Pilih **Printer struk pelanggan** — biasanya printer di meja kasir.
+  **Pilih printer yang berbeda dari printer dapur**, supaya nota dapur dan struk
+  pelanggan benar-benar keluar di dua tempat. Kalau sama, POS memberi peringatan.
+- Pilih lebar kertas struk; boleh berbeda dari printer dapur.
+- Nyalakan **Cetak otomatis saat pesanan baru disimpan** agar struk langsung keluar
+  untuk diberikan ke pelanggan.
+
+Terakhir, klik **Tes** di tiap printer untuk memastikan nota uji keluar di tempat
+yang benar, lalu klik **Simpan**.
 
 Pengaturan ini tersimpan **di laptop itu saja**, karena nama printer milik Windows laptop tersebut.
 
-> Kategori yang diberi **warna sama** dicetak dalam satu nota dan dikirim ke printer yang sama.
-> Untuk memisah dua kategori ke dua printer, beri keduanya warna berbeda di
-> **Menu → Kategori Dapur**.
+> Dalam mode **Pisah per bagian**, kategori yang diberi **warna sama** dicetak dalam
+> satu nota dan dikirim ke printer yang sama. Untuk memisah dua kategori ke dua
+> printer, beri keduanya warna berbeda di **Menu → Kategori Dapur**.
 
-### Kapan nota dapur tercetak
+### Kapan nota tercetak
 
 | Kejadian | Hasil |
 |---|---|
-| Tombol **Print** / **Cetak Terpisah** di tab Nota Dapur | Tiap bagian dicetak ke printernya |
-| **Tambah pesanan** ke pesanan yang sudah ada | Hanya item tambahan, tiap bagian ke printernya |
-| **Pesanan baru disimpan**, kalau opsi otomatis menyala | Tiap bagian dicetak ke printernya |
-| Printer gagal (Bluetooth mati, kertas habis) | Muncul pesan error, lalu bagian itu dicetak lewat dialog browser |
+| **Pesanan baru disimpan**, kedua opsi otomatis menyala | Nota dapur ke printer dapur **dan** struk ke printer kasir, bersamaan |
+| Tombol **Print** di tab Struk | Struk ke printer kasir (kalau diatur), selain itu dialog browser |
+| Tombol **Print** / **Cetak Terpisah** di tab Nota Dapur | Nota dapur ke printernya |
+| **Tambah pesanan** ke pesanan yang sudah ada | Hanya item tambahan, ke printer dapur |
+| Printer gagal (Bluetooth mati, kertas habis) | Muncul pesan error; nota dapur dialihkan ke dialog browser |
 | QZ Tray tidak berjalan | Kembali ke dialog print browser seperti dulu |
+
+### Isi struk pelanggan
+
+Sama dengan struk yang selama ini dicetak lewat dialog browser: nama & alamat toko,
+nomor nota, kasir, meja, daftar menu beserta harga (sudah termasuk pajak), catatan
+dan penanda bungkus, promo beserta harga normalnya, potongan, pajak, TOTAL,
+pembayaran, dan kembalian. Porsi gratis ditulis **GRATIS**, bukan Rp0.
+
+Di bawah struk tercetak ajakan **"Cek pesanan Anda, bila keliru segera beritahu kasir"**,
+supaya pembeli ikut mencocokkan pesanannya.
 
 ---
 
@@ -118,3 +159,9 @@ php artisan qz:certificate
   Bluetooth sering tertidur setelah lama menganggur.
 - **Huruf aneh / kotak-kotak**: printer tidak mendukung ESC/POS, atau driver bukan
   driver thermal. Coba driver **Generic / Text Only**.
+- **Nota dapur dan struk keluar di printer yang sama**: kedua pengaturan menunjuk
+  printer yang sama. Buka pengaturan Printer, pilih printer berbeda pada
+  **Printer struk pelanggan**.
+- **Struk pelanggan tidak keluar otomatis**: pastikan **Cetak struk lewat QZ Tray**
+  menyala, printernya sudah dipilih, dan **Cetak otomatis saat pesanan baru disimpan**
+  pada bagian Nota pelanggan juga menyala (saklarnya terpisah dari yang dapur).
