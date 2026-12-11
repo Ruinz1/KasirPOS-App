@@ -1929,9 +1929,10 @@ export default function POSPage() {
           )}
         </div>
       )}
-      <div className="h-full flex flex-col md:flex-row">
-        {/* Left - Menu Selection */}
-        <div className="flex-1 p-3 md:p-6 overflow-y-auto">
+      <div className="h-full flex flex-col md:flex-row overflow-x-hidden">
+        {/* Left - Menu Selection. `min-w-0` wajib: tanpa itu grid menu memaksa
+            kolom ini melebar dan mendorong panel keranjang keluar layar. */}
+        <div className="flex-1 min-w-0 p-3 md:p-6 overflow-y-auto">
 
 
 
@@ -3066,7 +3067,7 @@ export default function POSPage() {
         </div>
 
         {/* Right - Cart */}
-        <div className={`bg-card border-t md:border-t-0 md:border-l border-border flex flex-col shadow-lg md:shadow-none transition-all duration-300 md:static md:w-80 lg:w-[21rem] md:h-full md:z-auto md:inset-auto ${cartOpen ? 'fixed inset-0 z-50 w-full h-[100dvh]' : 'relative w-full h-auto'}`}>
+        <div className={`bg-card border-t md:border-t-0 md:border-l border-border flex flex-col shadow-lg md:shadow-none transition-all duration-300 md:static md:w-80 lg:w-[21rem] md:shrink-0 md:h-full md:z-auto md:inset-auto ${cartOpen ? 'fixed inset-0 z-50 w-full h-[100dvh]' : 'relative w-full h-auto'}`}>
           {/* Mobile: bar ringkas — total & Bayar tersembunyi, ketuk untuk membuka */}
           <button
             type="button"
@@ -3320,7 +3321,7 @@ export default function POSPage() {
 
           {/* Cart Items — basis 45% tinggi panel, jadi tetap terlihat berapa pun
               panjang ringkasan di bawahnya. */}
-          <div className="flex-1 basis-[52%] min-h-[10rem] overflow-y-auto p-3 md:p-4 space-y-2.5">
+          <div className="flex-1 basis-[52%] min-h-0 overflow-y-auto p-3 md:p-4 space-y-2.5">
             {cart.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
                 {storeInfo.image ? (
