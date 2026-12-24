@@ -423,6 +423,10 @@ const FoodQueuePage = () => {
     const [cards, setCards] = useState<QueueCard<QueueOrder>[]>([]);
     /** id kategori dapur yang dipilih; kosong = semua kategori tampil */
     const [kitchenFilter, setKitchenFilter] = useState<number[]>(loadKitchenFilter);
+    /** master kategori dapur toko — sumber tombol filter */
+    const [kitchenCategories, setKitchenCategories] = useState<
+        { id: number; name: string; color: string; sort_order: number }[]
+    >([]);
     const [loading, setLoading] = useState(true);
     const [completedToday, setCompletedToday] = useState(0);
     const [editingNotes, setEditingNotes] = useState<number | null>(null);
@@ -578,6 +582,16 @@ const FoodQueuePage = () => {
         }
     };
 
+    // Master kategori dapur: dimuat sekali saja. Jarang berubah di tengah shift,
+    // jadi tidak perlu ikut polling.
+    useEffect(() => {
+        let alive = true;
+        api.get("/kitchen-categories")
+            .then(res => { if (alive) setKitchenCategories(res.data ?? []); })
+            .catch(() => { /* tombol filter cukup disembunyikan bila gagal */ });
+        return () => { alive = false; };
+    }, []);
+
     // Polling hemat request: yang dicek tiap 5 detik hanya /queue/version (COUNT +
     // MAX(updated_at)). /queue dan /queue/statistics baru diambil saat isi antrian
     // benar-benar berubah, dan polling berhenti total saat tab tidak terlihat.
@@ -635,22 +649,25 @@ const FoodQueuePage = () => {
     };
 
     // ── Render ──────────────────────────────────────────────────────────────
-    // Daftar kategori dapur yang BENAR-BENAR ada di antrian saat ini, diurutkan
-    // sesuai sort_order yang diatur di halaman Menu. Diturunkan dari kartu yang
-    // ada (bukan panggil API lagi) supaya selalu sinkron dengan isi papan.
+    // Tombol filter diambil dari MASTER kategori dapur toko (halaman Menu >
+    // Kategori Dapur), bukan dari isi antrian saat itu. Dengan begitu tombolnya
+    // selalu terlihat & posisinya tetap — walau antrian sedang kosong — jadi
+    // mudah ditemukan dan tidak berpindah-pindah saat pesanan datang/selesai.
+    //
+    // Angkanya tetap dihitung dari antrian: berapa item kategori itu yang
+    // sedang mengantre sekarang.
     const availableCategories = useMemo(() => {
-        const map = new Map<number, { id: number; name: string; color: string; sort_order: number; count: number }>();
+        const counts = new Map<number, number>();
         for (const card of cards) {
             for (const item of card.items) {
-                const kc = item.menu_item?.kitchen_category;
-                if (!kc) continue;
-                const found = map.get(kc.id);
-                if (found) found.count += 1;
-                else map.set(kc.id, { ...kc, count: 1 });
+                const id = item.menu_item?.kitchen_category?.id;
+                if (id != null) counts.set(id, (counts.get(id) ?? 0) + 1);
             }
         }
-        return [...map.values()].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
-    }, [cards]);
+        return [...kitchenCategories]
+            .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name))
+            .map(c => ({ ...c, count: counts.get(c.id) ?? 0 }));
+    }, [cards, kitchenCategories]);
 
     // Kartu yang benar-benar ditampilkan setelah filter kategori diterapkan.
     // Filter kosong = tampilkan semua. Item di luar kategori terpilih dibuang
