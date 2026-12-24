@@ -187,6 +187,23 @@ export function KitchenCategoryManager({ open, onOpenChange, categories, onChang
                         Kelompokkan menu per bagian dapur (mis. Bakso, Nasi Goreng, Mie Goreng).
                         Urutan di sini menentukan urutan grup di nota dapur &amp; papan antrian.
                     </p>
+                    {/* Penjelasan aturan papan dapur — ditaruh di sini karena
+                        inilah satu-satunya tempat aturan itu bisa diubah. */}
+                    {isOwner() && (
+                        <div className="text-xs text-left rounded-lg border border-primary/30 bg-primary/5 p-2.5 mt-1">
+                            <p className="font-semibold text-primary mb-1">
+                                Atur apa yang masuk antrian dapur
+                            </p>
+                            <p className="text-muted-foreground">
+                                Pakai tombol <strong>Masuk antrian dapur</strong> /{' '}
+                                <strong>Tidak masuk dapur</strong> di tiap kategori di bawah.
+                                Yang dimatikan tidak akan tampil di papan Antrian Makanan &amp;
+                                kolom Makanan — cukup diurus di tab Pembayaran. Menu tanpa
+                                kategori dapur juga tidak masuk dapur. Setelan ini berlaku
+                                untuk outlet ini saja.
+                            </p>
+                        </div>
+                    )}
                 </DialogHeader>
 
                 <Tabs defaultValue="categories" className="w-full">

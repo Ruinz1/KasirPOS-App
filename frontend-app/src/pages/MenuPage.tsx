@@ -1265,9 +1265,9 @@ export default function MenuPage() {
             {hasPermission('manage_menu') && (
               <button
                 onClick={() => setShowKitchenManager(true)}
-                className="px-3 py-1.5 rounded-full text-xs font-medium border border-dashed border-border text-muted-foreground hover:text-foreground hover:border-foreground transition-all whitespace-nowrap flex items-center gap-1 shrink-0"
+                className="px-3 py-1.5 rounded-full text-xs font-bold border-2 border-primary/50 bg-primary/10 text-primary hover:bg-primary/20 transition-all whitespace-nowrap flex items-center gap-1 shrink-0"
               >
-                <Settings2 className="w-3 h-3" /> Kelola
+                <Settings2 className="w-3 h-3" /> Atur Kategori Dapur
               </button>
             )}
           </div>
