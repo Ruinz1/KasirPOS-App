@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import api from "@/lib/api";
 import { isBonusItemNote } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -48,6 +48,8 @@ interface OrderItem {
         name: string;
         price: number;
         category?: string;
+        /** Kategori dapur — penentu item ini dikerjakan dapur atau tidak. */
+        kitchen_category?: { id: number; name: string; color: string; sort_order: number } | null;
     } | null;
     created_at?: string;
 }
@@ -153,9 +155,49 @@ const QueuePage = () => {
     const { toast } = useToast();
     const { user, canEdit, hasAnyPosition } = useAuth();
     const { scope: queueScope } = useQueueScope();
+    /**
+     * Master kategori dapur outlet ini — penentu item mana yang dikerjakan
+     * dapur. Diatur owner di halaman Menu > Kategori Dapur, tersimpan per
+     * outlet. Dimuat sekali karena jarang berubah di tengah shift.
+     */
+    const [kitchenCategories, setKitchenCategories] = useState<
+        { id: number; name: string; show_in_kitchen?: boolean }[]
+    >([]);
+
+    useEffect(() => {
+        let alive = true;
+        api.get('/kitchen-categories')
+            .then(res => { if (alive) setKitchenCategories(res.data ?? []); })
+            .catch(() => { /* gagal muat -> kolom makanan tampil apa adanya */ });
+        return () => { alive = false; };
+    }, []);
     // Hold/lanjutkan pesanan: admin & owner, atau jabatan dapur/manajemen (mis. Kitchen Assistant)
     const canHold = canEdit() || hasAnyPosition(HOLD_QUEUE_POSITIONS);
-    const foodCards = cards.filter(c => c.items.some(isFoodItem));
+    // Kolom MAKANAN mengikuti aturan owner: hanya kategori dapur yang
+    // dinyalakan (show_in_kitchen) yang dikerjakan dapur. Item tanpa kategori
+    // dapur maupun kategori yang dimatikan tidak ikut tampil di kolom ini —
+    // sama seperti papan Antrian Makanan, supaya dua layar tidak beda isi.
+    //
+    // Setelan ini tersimpan per outlet (kitchen_categories.store_id), jadi tiap
+    // outlet bisa punya aturan sendiri.
+    const foodCards = useMemo(() => {
+        const base = cards.filter(c => c.items.some(isFoodItem));
+        // Belum ada kategori dapur sama sekali di outlet ini -> jangan saring,
+        // supaya outlet yang belum memakai kategori dapur tidak kehilangan isi.
+        if (kitchenCategories.length === 0) return base;
+        const allowed = new Set(
+            kitchenCategories.filter(c => c.show_in_kitchen !== false).map(c => c.id),
+        );
+        return base
+            .map(card => {
+                const items = card.items.filter(i => {
+                    const id = i.menu_item?.kitchen_category?.id;
+                    return id != null && allowed.has(id);
+                });
+                return items.length > 0 ? { ...card, items } : null;
+            })
+            .filter((c): c is QueueCard<QueueOrder> => c !== null);
+    }, [cards, kitchenCategories]);
     const drinkCards = cards.filter(c => c.items.some(isDrinkItem));
     const prevOrdersRef = useRef<QueueOrder[]>([]);
     const prevCardKeysRef = useRef<string[]>([]);
