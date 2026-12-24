@@ -179,6 +179,9 @@ Route::middleware(['auth:sanctum'])->group(function () {
     // Queue routes
     Route::get('/queue', [QueueController::class, 'index']);
     Route::get('/queue/statistics', [QueueController::class, 'statistics']);
+    // Fingerprint antrian: endpoint murah untuk polling. Frontend hanya memanggil
+    // /queue + /queue/statistics saat nilai 'version' di sini berubah.
+    Route::get('/queue/version', [QueueController::class, 'version']);
     // Status per batch tambahan (kartu antrian terpisah) — harus sebelum /queue/{id}/*
     Route::put('/queue/batch/{batchId}/status', [QueueController::class, 'updateBatchStatus']);
     Route::put('/queue/batch/{batchId}/drink-status', [QueueController::class, 'updateBatchDrinkStatus']);

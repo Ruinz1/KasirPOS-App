@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth, HOLD_QUEUE_POSITIONS } from "@/hooks/useAuth";
 import { useQueueScope } from "@/hooks/useQueueScope";
+import { useQueuePolling } from "@/hooks/useQueuePolling";
 import { CheckCircle2, Undo2, Coffee, Pencil, RefreshCw, GlassWater, Clock, Maximize2, Minimize2, Timer } from "lucide-react";
 import { MainLayout } from "@/components/layout/MainLayout";
 import { StatCardsSkeleton, CardGridSkeleton } from "@/components/skeletons";
@@ -497,12 +498,15 @@ const DrinkQueuePage = () => {
         }
     };
 
-    useEffect(() => {
-        fetchQueue();
-        fetchStatistics();
-        const interval = setInterval(() => { fetchQueue(); fetchStatistics(); }, 5000);
-        return () => clearInterval(interval);
-    }, []);
+    // Polling hemat request: yang dicek tiap 5 detik hanya /queue/version (COUNT +
+    // MAX(updated_at)). /queue dan /queue/statistics baru diambil saat isi antrian
+    // benar-benar berubah, dan polling berhenti total saat tab tidak terlihat.
+    useQueuePolling({
+        onChange: () => {
+            fetchQueue();
+            fetchStatistics();
+        },
+    });
 
     // ── Actions ─────────────────────────────────────────────────────────────
     const handleDrinkStatusChange = async (card: QueueCard<QueueOrder>, completed: boolean) => {

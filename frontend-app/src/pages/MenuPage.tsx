@@ -3,6 +3,7 @@ import { useAuth } from '@/hooks/useAuth';
 import { CopyMenuDialog } from '@/components/menu/CopyMenuDialog';
 import { Copy } from 'lucide-react';
 import api from '@/lib/api';
+import { useVisiblePolling } from '@/hooks/useVisiblePolling';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { formatCurrency } from '@/utils/calculations';
 import {
@@ -171,13 +172,10 @@ export default function MenuPage() {
     }
   }, [selectedStoreId]);
 
-  // Real-time polling
-  useEffect(() => {
-    const interval = setInterval(() => {
-      fetchData(true);
-    }, 10000);
-    return () => clearInterval(interval);
-  }, [selectedStoreId]);
+  // Auto-refresh stok/menu. Berhenti saat tab tidak terlihat, dan jedanya 30 detik:
+  // ini halaman pengaturan, bukan papan antrian — 10 detik x 3 endpoint dulu
+  // menghabiskan ~1.080 request/jam per tab tanpa ada yang melihat.
+  useVisiblePolling(() => fetchData(true), 30000);
 
   const fetchStores = async () => {
     try {

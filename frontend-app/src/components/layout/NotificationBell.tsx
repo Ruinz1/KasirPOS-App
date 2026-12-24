@@ -58,7 +58,11 @@ export function NotificationBell({ className = '' }: { className?: string }) {
     queryKey: QK,
     queryFn: async () => (await api.get('/notifications')).data,
     enabled: !!user && user.role !== 'admin',
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
+    // Jangan polling notifikasi di tab yang tidak terlihat (default react-query
+    // tetap jalan di background). Saat tab dibuka lagi react-query otomatis
+    // refetch, jadi notifikasi tidak tertinggal.
+    refetchIntervalInBackground: false,
   });
   const items = data?.items ?? [];
   const unread = data?.unread ?? 0;

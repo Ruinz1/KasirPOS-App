@@ -30,6 +30,14 @@ class QueueController extends Controller
         return !empty(array_intersect(self::HOLD_QUEUE_POSITIONS, $positions));
     }
 
+    /*
+     * Catatan: filter "hari ini" di controller ini sengaja ditulis sebagai
+     * rentang (>= hari ini AND < besok), BUKAN whereDate(). whereDate()
+     * menghasilkan DATE(created_at)=CURDATE(); membungkus kolom dalam fungsi
+     * membuat MySQL tidak bisa memakai index (EXPLAIN type=ALL / full scan).
+     * Rentang memberi hasil identik tapi bisa memakai index (type=range).
+     */
+
     /**
      * Get all orders in queue (FIFO order) - Today only
      */
@@ -64,7 +72,7 @@ class QueueController extends Controller
                         });
                     });
             })
-            ->whereDate('created_at', today()) // Only today's orders
+            ->where('created_at', '>=', today())->where('created_at', '<', today()->copy()->addDay()) // Only today's orders
             ->orderBy('created_at', 'asc') // FIFO: First In First Out
             ->get();
 
@@ -396,6 +404,63 @@ class QueueController extends Controller
     }
 
     /**
+     * Sidik jari (fingerprint) antrian — endpoint super ringan untuk polling.
+     *
+     * Papan antrian (QueuePage/FoodQueuePage/DrinkQueuePage) cukup memanggil ini
+     * tiap beberapa detik. Selama "version" tidak berubah, frontend TIDAK perlu
+     * memanggil /queue dan /queue/statistics yang jauh lebih berat (eager load
+     * items, batches, menuItem, user, table).
+     *
+     * Hanya hitungan + MAX(updated_at), tidak ada row yang di-load, sehingga
+     * biaya query-nya sangat kecil dibanding /queue.
+     */
+    public function version(Request $request)
+    {
+        $user = Auth::user();
+        $storeId = $request->input('store_id', $user->store_id);
+
+        if ($user->role === 'admin' && $request->has('store_id')) {
+            $storeId = $request->input('store_id');
+        }
+
+        // Order hari ini yang relevan untuk antrian (pembayaran selesai).
+        // Sengaja TIDAK memakai filter queue_status serumit index(): untuk
+        // fingerprint kita justru ingin nilainya ikut berubah saat order keluar
+        // dari antrian, dan query tanpa subquery whereHas jauh lebih murah.
+        $orders = Order::where('store_id', $storeId)
+            ->where('status', 'completed')
+            ->where('created_at', '>=', today())->where('created_at', '<', today()->copy()->addDay())
+            ->selectRaw('COUNT(*) as c, MAX(updated_at) as m, MAX(id) as last_id')
+            ->first();
+
+        // Batch tambahan = kartu antrian terpisah, bisa berubah tanpa menyentuh orders.
+        $batches = OrderItemBatch::whereHas('order', function ($q) use ($storeId) {
+            $q->where('store_id', $storeId)
+                ->where('status', 'completed')
+                ->where('created_at', '>=', today())->where('created_at', '<', today()->copy()->addDay());
+        })
+            ->selectRaw('COUNT(*) as c, MAX(updated_at) as m, MAX(id) as last_id')
+            ->first();
+
+        $parts = [
+            (int) ($orders->c ?? 0),
+            (string) ($orders->m ?? ''),
+            (int) ($batches->c ?? 0),
+            (string) ($batches->m ?? ''),
+        ];
+
+        return response()->json([
+            // Berubah bila ada pesanan baru, status berubah, atau batch tambahan masuk
+            'version' => md5(implode('|', $parts)),
+            // Dipakai frontend untuk membedakan "ada pesanan BARU" dari sekadar
+            // perubahan status, supaya notifikasi suara hanya bunyi saat perlu.
+            'last_order_id' => (int) ($orders->last_id ?? 0),
+            'last_batch_id' => (int) ($batches->last_id ?? 0),
+            'orders_count' => (int) ($orders->c ?? 0),
+        ]);
+    }
+
+    /**
      * Get queue statistics - Today only
      */
     public function statistics(Request $request)
@@ -411,14 +476,14 @@ class QueueController extends Controller
         $pending = Order::where('store_id', $storeId)
             ->where('status', 'completed')
             ->whereIn('queue_status', ['pending', 'hold'])
-            ->whereDate('created_at', today()) // Only today
+            ->where('created_at', '>=', today())->where('created_at', '<', today()->copy()->addDay()) // Only today
             ->count();
 
         // inProgress: queue_status = in_progress ATAU (queue_status = completed dengan queue_completed_at null)
         // Kasus kedua = makanan selesai, minuman belum selesai
         $inProgress = Order::where('store_id', $storeId)
             ->where('status', 'completed')
-            ->whereDate('created_at', today()) // Only today
+            ->where('created_at', '>=', today())->where('created_at', '<', today()->copy()->addDay()) // Only today
             ->where(function ($query) {
                 $query->where('queue_status', 'in_progress')
                     ->orWhere(function ($q) {
@@ -432,14 +497,14 @@ class QueueController extends Controller
             ->where('status', 'completed')
             ->where('queue_status', 'completed')
             ->whereNotNull('queue_completed_at') // Benar-benar selesai (makanan + minuman)
-            ->whereDate('queue_completed_at', today())
+            ->where('queue_completed_at', '>=', today())->where('queue_completed_at', '<', today()->copy()->addDay())
             ->count();
 
         // Batch tambahan dihitung sebagai unit kerja tersendiri (satu kartu = satu unit).
         $batchQuery = OrderItemBatch::whereHas('order', function ($q) use ($storeId) {
             $q->where('store_id', $storeId)
                 ->where('status', 'completed')
-                ->whereDate('created_at', today());
+                ->where('created_at', '>=', today())->where('created_at', '<', today()->copy()->addDay());
         });
 
         $pending += (clone $batchQuery)->whereIn('queue_status', ['pending', 'hold'])->count();
@@ -454,7 +519,7 @@ class QueueController extends Controller
         $completedToday += (clone $batchQuery)
             ->where('queue_status', 'completed')
             ->whereNotNull('queue_completed_at')
-            ->whereDate('queue_completed_at', today())
+            ->where('queue_completed_at', '>=', today())->where('queue_completed_at', '<', today()->copy()->addDay())
             ->count();
 
         return response()->json([

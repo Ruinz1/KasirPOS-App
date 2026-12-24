@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth, HOLD_QUEUE_POSITIONS } from "@/hooks/useAuth";
 import { useQueueScope } from "@/hooks/useQueueScope";
+import { useQueuePolling } from "@/hooks/useQueuePolling";
 import { ClipboardList, CheckCircle2, Clock, Package, Undo2, Utensils, Coffee, Pencil, RefreshCw, Maximize2, Minimize2, Timer } from "lucide-react";
 import { MainLayout } from "@/components/layout/MainLayout";
 import { StatCardsSkeleton, CardGridSkeleton } from "@/components/skeletons";
@@ -292,17 +293,15 @@ const QueuePage = () => {
         }
     };
 
-    useEffect(() => {
-        fetchQueue();
-        fetchStatistics();
-
-        const interval = setInterval(() => {
+    // Polling hemat request: yang dicek tiap 5 detik hanya /queue/version (COUNT +
+    // MAX(updated_at)). /queue dan /queue/statistics baru diambil saat isi antrian
+    // benar-benar berubah, dan polling berhenti total saat tab tidak terlihat.
+    useQueuePolling({
+        onChange: () => {
             fetchQueue();
             fetchStatistics();
-        }, 5000);
-
-        return () => clearInterval(interval);
-    }, []);
+        },
+    });
 
     // Fungsi Text-to-Speech - hanya untuk pesanan yang ADA BUNGKUSNYA.
     // Pesanan makan sini murni tidak dipanggil: pelanggan sudah memegang nomor meja fisik,

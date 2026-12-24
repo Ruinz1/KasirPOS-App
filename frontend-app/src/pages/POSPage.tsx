@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, Fragment } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import api from '@/lib/api';
+import { useVisiblePolling } from '@/hooks/useVisiblePolling';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { formatCurrency, receiptTaxLabel } from '@/utils/calculations';
 import { groupByKitchenCategory, groupByKitchenCategoryName, shouldShowGroups, kitchenColorClasses, generateKitchenCode } from '@/lib/kitchenCategory';
@@ -565,21 +566,15 @@ export default function POSPage() {
     return () => clearInterval(timer);
   }, []);
 
-  // Live polling for orders and menu (stock) - every 10 seconds
-  useEffect(() => {
-    if (authLoading || !user) return;
-    if (isAdmin() && !selectedStoreId) return;
+  // Live polling pesanan + stok. Berhenti saat tab tidak terlihat supaya layar
+  // kasir yang ditinggal (mis. semalaman) tidak terus menembak 3 endpoint.
+  const livePollEnabled = !authLoading && !!user && !(isAdmin() && !selectedStoreId);
 
-    const fetchLive = () => {
-      fetchMenuItems(true); // Silent update
-      fetchActiveOrders();
-      fetchAvailableTables();
-    };
-
-    const intervalId = setInterval(fetchLive, 10000);
-
-    return () => clearInterval(intervalId);
-  }, [authLoading, user, selectedStoreId]);
+  useVisiblePolling(() => {
+    fetchMenuItems(true); // Silent update
+    fetchActiveOrders();
+    fetchAvailableTables();
+  }, 15000, livePollEnabled);
 
   const fetchMenuItems = async (silent = false) => {
     try {

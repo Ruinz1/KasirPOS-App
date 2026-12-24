@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MainLayout } from '@/components/layout/MainLayout';
 import api from '@/lib/api';
+import { useVisiblePolling } from '@/hooks/useVisiblePolling';
 import { toast } from 'sonner';
 import { Plus, Edit, Trash2, Users, CheckCircle, XCircle, Clock, ShoppingCart } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -47,10 +48,10 @@ export default function TablesPage() {
 
     useEffect(() => {
         fetchTables();
-        // Auto refresh every 10 seconds
-        const interval = setInterval(fetchTables, 10000);
-        return () => clearInterval(interval);
     }, []);
+
+    // Auto-refresh status meja, berhenti saat tab tidak terlihat.
+    useVisiblePolling(() => fetchTables(), 15000);
 
     const fetchTables = async () => {
         try {
