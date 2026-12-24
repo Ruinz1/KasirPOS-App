@@ -198,8 +198,10 @@ export const hasKitchenCategory = (item: QueueItem) => !!item.menu_item?.kitchen
  * dibuang dari papan dapur.
  *
  * PENTING: menu yang kategori dapurnya belum diisi TIDAK akan muncul di papan
- * dapur. Halaman Menu menampilkan peringatan untuk menu makanan yang belum
- * punya kategori dapur supaya tidak ada pesanan yang terlewat diam-diam.
+ * dapur sama sekali — tidak ada pengecualian. Item seperti itu dianggap tidak
+ * perlu dimasak dan cukup diurus di tab Pembayaran. Halaman Menu tetap
+ * menampilkan peringatan untuk menu MAKANAN yang kategori dapurnya kosong,
+ * supaya makanan yang memang harus dimasak tidak terlewat karena lupa diisi.
  */
 export function filterCardsToKitchenOnly<T extends QueueOrderBase>(
     cards: QueueCard<T>[],
