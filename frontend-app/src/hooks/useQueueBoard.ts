@@ -187,6 +187,23 @@ export function flattenOrdersToCards<T extends QueueOrderBase>(orders: T[]): Que
 export const hasKitchenCategory = (item: QueueItem) => !!item.menu_item?.kitchen_category;
 
 /**
+ * Item ini masuk antrian dapur?
+ *
+ * Dua syarat:
+ *  1. Punya kategori dapur (tanpa kategori = tidak perlu dimasak).
+ *  2. Kategorinya DINYALAKAN owner untuk antrian dapur (show_in_kitchen).
+ *
+ * `kitchenOff` berisi id kategori yang dimatikan owner. Dibuat sebagai
+ * parameter (bukan dibaca dari item) karena nilainya datang dari master
+ * kategori toko, sementara data item di antrian hanya membawa id & nama.
+ */
+export const goesToKitchen = (item: QueueItem, kitchenOff?: Set<number>) => {
+    const kc = item.menu_item?.kitchen_category;
+    if (!kc) return false;
+    return !kitchenOff?.has(kc.id);
+};
+
+/**
  * Saring kartu ke item yang BENAR-BENAR dikerjakan dapur.
  *
  * Papan antrian dapur sebelumnya menampilkan semua item non-minuman, termasuk
@@ -194,8 +211,8 @@ export const hasKitchenCategory = (item: QueueItem) => !!item.menu_item?.kitchen
  * harus memilah sendiri mana yang pekerjaannya.
  *
  * Sekarang yang dikirim ke belakang hanya item yang punya kategori dapur
- * (Bakso, Nasi Goreng, dst). Kartu yang jadi kosong setelah disaring ikut
- * dibuang dari papan dapur.
+ * (Bakso, Nasi Goreng, dst) DAN kategorinya dinyalakan owner untuk antrian
+ * dapur. Kartu yang jadi kosong setelah disaring ikut dibuang.
  *
  * PENTING: menu yang kategori dapurnya belum diisi TIDAK akan muncul di papan
  * dapur sama sekali — tidak ada pengecualian. Item seperti itu dianggap tidak
@@ -205,10 +222,11 @@ export const hasKitchenCategory = (item: QueueItem) => !!item.menu_item?.kitchen
  */
 export function filterCardsToKitchenOnly<T extends QueueOrderBase>(
     cards: QueueCard<T>[],
+    kitchenOff?: Set<number>,
 ): QueueCard<T>[] {
     return cards
         .map(card => {
-            const items = card.items.filter(hasKitchenCategory);
+            const items = card.items.filter(i => goesToKitchen(i, kitchenOff));
             return items.length > 0 ? { ...card, items } : null;
         })
         .filter((card): card is QueueCard<T> => card !== null);

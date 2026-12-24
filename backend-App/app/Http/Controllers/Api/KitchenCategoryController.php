@@ -107,14 +107,37 @@ class KitchenCategoryController extends Controller
             ],
             'color' => ['nullable', Rule::in(KitchenCategory::COLORS)],
             'sort_order' => 'nullable|integer|min:0',
+            'show_in_kitchen' => 'sometimes|boolean',
         ], [
             'name.unique' => 'Kategori dapur dengan nama itu sudah ada.',
         ]);
 
-        $category->update(array_filter(
-            $validated,
-            fn ($value) => $value !== null
-        ));
+        // show_in_kitchen menentukan apakah kategori ini dikerjakan dapur —
+        // menyangkut alur kerja dapur, jadi hanya owner (dan admin) yang boleh
+        // mengubahnya, bukan semua pemegang izin manage_menu.
+        if ($request->has('show_in_kitchen')) {
+            $user = $request->user();
+            abort_unless(
+                $user->isOwner() || $user->role === 'admin',
+                403,
+                'Hanya owner yang dapat mengatur kategori mana yang masuk antrian dapur.',
+            );
+        }
+
+        // Dipisah dari array_filter di bawah: nilai false akan ikut terbuang
+        // oleh filter "!== null"-nya, sehingga mematikan kategori tidak pernah
+        // tersimpan.
+        $showInKitchen = array_key_exists('show_in_kitchen', $validated)
+            ? (bool) $validated['show_in_kitchen']
+            : null;
+        unset($validated['show_in_kitchen']);
+
+        $data = array_filter($validated, fn ($value) => $value !== null);
+        if ($showInKitchen !== null) {
+            $data['show_in_kitchen'] = $showInKitchen;
+        }
+
+        $category->update($data);
 
         return response()->json($category->loadCount('menuItems'));
     }

@@ -423,9 +423,11 @@ const FoodQueuePage = () => {
     const [cards, setCards] = useState<QueueCard<QueueOrder>[]>([]);
     /** id kategori dapur yang dipilih; kosong = semua kategori tampil */
     const [kitchenFilter, setKitchenFilter] = useState<number[]>(loadKitchenFilter);
+    /** id kategori yang dimatikan owner (show_in_kitchen=false) */
+    const kitchenOffRef = useRef<Set<number>>(new Set());
     /** master kategori dapur toko — sumber tombol filter */
     const [kitchenCategories, setKitchenCategories] = useState<
-        { id: number; name: string; color: string; sort_order: number }[]
+        { id: number; name: string; color: string; sort_order: number; show_in_kitchen?: boolean }[]
     >([]);
     const [loading, setLoading] = useState(true);
     const [completedToday, setCompletedToday] = useState(0);
@@ -543,7 +545,8 @@ const FoodQueuePage = () => {
                 const foodCards = sortCardsGrouped(
                     filterCardsToKitchenOnly(
                         filterCardsByQueueScope(flattenOrdersToCards(data), queueScope, user?.id)
-                            .filter(c => !shouldHideCard(c) && c.items.some(isFoodItem))
+                            .filter(c => !shouldHideCard(c) && c.items.some(isFoodItem)),
+                        kitchenOffRef.current,
                     )
                 );
 
@@ -584,10 +587,24 @@ const FoodQueuePage = () => {
 
     // Master kategori dapur: dimuat sekali saja. Jarang berubah di tengah shift,
     // jadi tidak perlu ikut polling.
+    //
+    // kitchenOffRef menyimpan id kategori yang DIMATIKAN owner. Dipakai di
+    // fetchQueue yang berjalan di luar siklus render, jadi perlu ref agar
+    // selalu membaca nilai terbaru tanpa membuat ulang interval polling.
     useEffect(() => {
         let alive = true;
         api.get("/kitchen-categories")
-            .then(res => { if (alive) setKitchenCategories(res.data ?? []); })
+            .then(res => {
+                if (!alive) return;
+                const list = res.data ?? [];
+                setKitchenCategories(list);
+                kitchenOffRef.current = new Set(
+                    list.filter((c: { show_in_kitchen?: boolean }) => c.show_in_kitchen === false)
+                        .map((c: { id: number }) => c.id),
+                );
+                // Muat ulang antrian agar langsung memakai aturan owner
+                fetchQueue();
+            })
             .catch(() => { /* tombol filter cukup disembunyikan bila gagal */ });
         return () => { alive = false; };
     }, []);
@@ -665,6 +682,9 @@ const FoodQueuePage = () => {
             }
         }
         return [...kitchenCategories]
+            // Kategori yang dimatikan owner tidak dikerjakan dapur, jadi tidak
+            // perlu muncul sebagai tombol filter di papan ini.
+            .filter(c => c.show_in_kitchen !== false)
             .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name))
             .map(c => ({ ...c, count: counts.get(c.id) ?? 0 }));
     }, [cards, kitchenCategories]);

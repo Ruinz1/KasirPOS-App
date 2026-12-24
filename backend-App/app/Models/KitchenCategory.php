@@ -22,10 +22,12 @@ class KitchenCategory extends Model
         'name',
         'color',
         'sort_order',
+        'show_in_kitchen',
     ];
 
     protected $casts = [
         'sort_order' => 'integer',
+        'show_in_kitchen' => 'boolean',
     ];
 
     /**

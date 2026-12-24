@@ -13,6 +13,8 @@ export interface KitchenCategory {
     color: string;
     sort_order: number;
     menu_items_count?: number;
+    /** Kategori ini dikerjakan dapur? Diatur owner. Default true. */
+    show_in_kitchen?: boolean;
 }
 
 /** Warna yang boleh dipakai — harus sinkron dengan KitchenCategory::COLORS di backend. */

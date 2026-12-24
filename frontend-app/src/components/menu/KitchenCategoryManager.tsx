@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import api from '@/lib/api';
+import { useAuth } from '@/hooks/useAuth';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Plus, Trash2, Check, X, Pencil, ChefHat, ChevronUp, ChevronDown, Users } from 'lucide-react';
+import { Plus, Trash2, Check, X, Pencil, ChefHat, ChevronUp, ChevronDown, Users, EyeOff } from 'lucide-react';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PositionQueueSettingsPanel } from './PositionQueueSettingsPanel';
 import { toast } from 'sonner';
@@ -34,6 +35,33 @@ export function KitchenCategoryManager({ open, onOpenChange, categories, onChang
     const [newName, setNewName] = useState('');
     const [newColor, setNewColor] = useState<string>('orange');
     const [saving, setSaving] = useState(false);
+
+    const { isOwner } = useAuth();
+    const [togglingId, setTogglingId] = useState<number | null>(null);
+
+    /**
+     * Nyalakan/matikan kategori untuk antrian dapur. Hanya owner.
+     *
+     * Dimatikan = item kategori ini tidak dikirim ke papan Antrian Makanan,
+     * cukup diurus di tab Pembayaran. Berguna untuk kategori yang tidak perlu
+     * dimasak (snack kemasan, rokok, tambahan siap saji).
+     */
+    const toggleKitchen = async (cat: KitchenCategory) => {
+        const next = cat.show_in_kitchen === false;
+        setTogglingId(cat.id);
+        try {
+            await api.put(`/kitchen-categories/${cat.id}`, { show_in_kitchen: next });
+            toast.success(next
+                ? `"${cat.name}" sekarang masuk antrian dapur`
+                : `"${cat.name}" tidak lagi masuk antrian dapur`);
+            onChanged();
+        } catch (e) {
+            const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
+            toast.error(msg ?? 'Gagal mengubah pengaturan kategori');
+        } finally {
+            setTogglingId(null);
+        }
+    };
 
     const [editingId, setEditingId] = useState<number | null>(null);
     const [editName, setEditName] = useState('');
@@ -256,6 +284,28 @@ export function KitchenCategoryManager({ open, onOpenChange, categories, onChang
                                             <p className="text-[11px] text-muted-foreground mt-1">
                                                 {cat.menu_items_count ?? 0} menu
                                             </p>
+                                            {/* Owner menentukan kategori mana yang benar-benar
+                                                dikerjakan dapur. Karyawan hanya melihat statusnya. */}
+                                            {isOwner() ? (
+                                                <button
+                                                    type="button"
+                                                    disabled={togglingId === cat.id}
+                                                    onClick={() => toggleKitchen(cat)}
+                                                    className={`mt-1.5 inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors disabled:opacity-50 ${
+                                                        cat.show_in_kitchen === false
+                                                            ? 'border-border text-muted-foreground hover:border-orange-400'
+                                                            : 'border-orange-500/40 bg-orange-500/10 text-orange-600 dark:text-orange-400'
+                                                    }`}
+                                                >
+                                                    {cat.show_in_kitchen === false
+                                                        ? <><EyeOff className="w-3 h-3" />Tidak masuk dapur</>
+                                                        : <><ChefHat className="w-3 h-3" />Masuk antrian dapur</>}
+                                                </button>
+                                            ) : cat.show_in_kitchen === false ? (
+                                                <p className="mt-1.5 text-[11px] text-muted-foreground inline-flex items-center gap-1">
+                                                    <EyeOff className="w-3 h-3" />Tidak masuk dapur
+                                                </p>
+                                            ) : null}
                                         </div>
                                     )}
 
