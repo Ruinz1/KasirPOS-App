@@ -23,6 +23,7 @@ const RolesPage = lazy(() => import("./pages/RolesPage"));
 const StorePage = lazy(() => import("./pages/StorePage"));
 const UsersPage = lazy(() => import("./pages/UsersPage"));
 const StoresManagementPage = lazy(() => import("./pages/StoresManagementPage"));
+const PaymentPage = lazy(() => import("./pages/PaymentPage"));
 const QueuePage = lazy(() => import("./pages/QueuePage"));
 const FoodQueuePage = lazy(() => import("./pages/FoodQueuePage"));
 const DrinkQueuePage = lazy(() => import("./pages/DrinkQueuePage"));
@@ -106,6 +107,7 @@ const App = () => (
               <Route path="/pos" element={<ProtectedRoute><POSPage /></ProtectedRoute>} />
               <Route path="/tables" element={<ProtectedRoute><FeatureRoute features={["tables"]}><TablesPage /></FeatureRoute></ProtectedRoute>} />
               <Route path="/parking" element={<ProtectedRoute><FeatureRoute features={["parking"]}><ParkingPage /></FeatureRoute></ProtectedRoute>} />
+              <Route path="/payment" element={<ProtectedRoute><FeatureRoute features={["payment_tab"]}><PaymentPage /></FeatureRoute></ProtectedRoute>} />
               <Route path="/queue" element={<ProtectedRoute><QueuePage /></ProtectedRoute>} />
               <Route path="/queue/food" element={<ProtectedRoute><FeatureRoute features={["kitchen_queue"]}><FoodQueuePage /></FeatureRoute></ProtectedRoute>} />
               <Route path="/queue/drink" element={<ProtectedRoute><FeatureRoute features={["kitchen_queue"]}><DrinkQueuePage /></FeatureRoute></ProtectedRoute>} />

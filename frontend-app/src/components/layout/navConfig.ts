@@ -1,7 +1,7 @@
 import {
   LayoutDashboard, Package, Coffee, ShoppingCart, BarChart3, Users, DollarSign, Shield, Store, UserCog,
   Building2, ClipboardList, History, ShoppingBag, CalendarClock, Table, ChefHat, GlassWater, Clock, Star,
-  Gift, ScrollText, ParkingCircle, FileText, Boxes, KeyRound, Ticket, BadgeCheck, Wallet, UsersRound,
+  Gift, ScrollText, ParkingCircle, FileText, Boxes, KeyRound, Ticket, BadgeCheck, Wallet, UsersRound, HandCoins,
   Settings, type LucideIcon,
   LayoutGrid, Receipt, BadgePercent,
 } from 'lucide-react';
@@ -45,6 +45,8 @@ export const ALL_MENU_ITEMS: MenuEntry[] = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/', group: 'utama', permission: 'view_dashboard' },
 
   { icon: ShoppingCart, label: 'Kasir', path: '/pos', group: 'kasir', permission: 'manage_orders' },
+  // Tab Pembayaran: layar khusus pelunasan & tambah pesanan (bisa dimatikan per outlet)
+  { icon: HandCoins, label: 'Pembayaran', path: '/payment', group: 'kasir', permission: 'manage_orders', features: ['payment_tab'] },
   { icon: FileText, label: 'Nota Pesanan', path: '/nota-pesanan', group: 'kasir', permission: 'manage_orders', features: ['kitchen_queue'] },
   { icon: Table, label: 'Meja', path: '/tables', group: 'kasir', permission: 'manage_orders', features: ['tables'] },
   { icon: ParkingCircle, label: 'Parkir', path: '/parking', group: 'kasir', permission: 'manage_orders', features: ['parking'] },

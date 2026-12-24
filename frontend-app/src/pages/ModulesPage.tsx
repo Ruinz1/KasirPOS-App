@@ -16,7 +16,7 @@ const QUEUE_LABEL = { label: 'Antrian Pesanan', description: 'Papan status pesan
 
 /** Modul dikelompokkan per fungsi agar owner mudah memilih. */
 const GROUPS: { key: string; title: string; icon: typeof ShoppingCart; desc: string; modules: Key[] }[] = [
-  { key: 'kasir', title: 'Kasir & Penjualan', icon: ShoppingCart, desc: 'Cara pelanggan memesan & membayar', modules: ['dine_in', 'tables', 'delivery', 'parking'] },
+  { key: 'kasir', title: 'Kasir & Penjualan', icon: ShoppingCart, desc: 'Cara pelanggan memesan & membayar', modules: ['dine_in', 'tables', 'delivery', 'parking', 'payment_tab'] },
   { key: 'antrian', title: 'Antrian', icon: ClipboardList, desc: 'Antrian pesanan, dapur, atau nomor panggilan', modules: ['queue', 'kitchen_queue', 'service_queue'] },
   { key: 'stok', title: 'Stok & Produk', icon: Boxes, desc: 'Pencatatan barang, resep & persediaan', modules: ['recipes', 'product_stock', 'expiry', 'inventory', 'daily_shopping'] },
   { key: 'pelanggan', title: 'Pelanggan', icon: Users, desc: 'Loyalitas pelanggan', modules: ['members'] },

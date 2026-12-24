@@ -24,6 +24,7 @@ export type FeatureKey =
   | 'expiry'
   | 'service_queue'
   | 'inventory'
+  | 'payment_tab'
   | 'queue';
 
 export type Features = Record<FeatureKey, boolean>;
@@ -50,6 +51,7 @@ export const FEATURE_LABELS: Record<Exclude<FeatureKey, 'queue'>, { label: strin
   expiry: { label: 'Tanggal Kedaluwarsa', description: 'Catat & pantau tanggal kedaluwarsa produk' },
   service_queue: { label: 'Antrian Nomor (Pasien/Pelanggan)', description: 'Ambil nomor, panggil ke loket/poli dengan suara, layar TV & kiosk' },
   inventory: { label: 'Inventori', description: 'Stok bahan / perlengkapan & inventaris peralatan, bisa impor dari Excel' },
+  payment_tab: { label: 'Tab Pembayaran', description: 'Layar khusus pelunasan & tambah pesanan: lihat status sudah/belum bayar, dine in & takeaway' },
 };
 
 /** Ikon (emoji) per jenis usaha — ringan, tanpa aset tambahan. */
@@ -65,6 +67,9 @@ export const BUSINESS_TYPE_ICON: Record<BusinessType, string> = {
 const FNB_FEATURES: Features = {
   dine_in: true, tables: true, kitchen_queue: true, recipes: true, daily_shopping: true,
   parking: true, delivery: true, members: true, product_stock: false, expiry: false, service_queue: false, inventory: true, queue: true,
+  // Sengaja false: nilai sebenarnya datang dari /store. Kalau default true,
+  // tab Pembayaran sempat berkedip muncul di outlet yang mematikannya.
+  payment_tab: false,
 };
 
 /** Jabatan yang disarankan per jenis usaha (form karyawan). */

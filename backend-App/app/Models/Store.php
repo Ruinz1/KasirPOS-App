@@ -31,6 +31,9 @@ class Store extends Model
                 'daily_shopping' => true, 'parking' => true, 'delivery' => true, 'members' => true,
                 'service_queue' => false, 'product_stock' => false, 'expiry' => false,
                 'inventory' => true,
+                // Tab Pembayaran: layar khusus pelunasan & tambah pesanan.
+                // Bawaan menyala untuk F&B, jenis usaha lain bisa menyalakan sendiri.
+                'payment_tab' => true,
             ],
         ],
         'retail' => [
@@ -43,6 +46,9 @@ class Store extends Model
                 'daily_shopping' => false, 'parking' => false, 'delivery' => true, 'members' => true,
                 'service_queue' => false, 'product_stock' => true, 'expiry' => false,
                 'inventory' => true,
+                // Tab Pembayaran: layar khusus pelunasan & tambah pesanan.
+                // Bawaan menyala untuk F&B, jenis usaha lain bisa menyalakan sendiri.
+                'payment_tab' => false,
             ],
         ],
         // Apotek & klinik satu jenis usaha: obat (stok, kedaluwarsa, resep) dan
@@ -57,6 +63,9 @@ class Store extends Model
                 'daily_shopping' => false, 'parking' => false, 'delivery' => true, 'members' => true,
                 'service_queue' => true, 'product_stock' => true, 'expiry' => true,
                 'inventory' => true,
+                // Tab Pembayaran: layar khusus pelunasan & tambah pesanan.
+                // Bawaan menyala untuk F&B, jenis usaha lain bisa menyalakan sendiri.
+                'payment_tab' => false,
             ],
         ],
         'jasa' => [
@@ -69,6 +78,9 @@ class Store extends Model
                 'daily_shopping' => false, 'parking' => false, 'delivery' => false, 'members' => true,
                 'service_queue' => true, 'product_stock' => false, 'expiry' => false,
                 'inventory' => true,
+                // Tab Pembayaran: layar khusus pelunasan & tambah pesanan.
+                // Bawaan menyala untuk F&B, jenis usaha lain bisa menyalakan sendiri.
+                'payment_tab' => false,
             ],
         ],
         'lainnya' => [
@@ -81,6 +93,9 @@ class Store extends Model
                 'daily_shopping' => false, 'parking' => false, 'delivery' => true, 'members' => true,
                 'service_queue' => false, 'product_stock' => true, 'expiry' => false,
                 'inventory' => true,
+                // Tab Pembayaran: layar khusus pelunasan & tambah pesanan.
+                // Bawaan menyala untuk F&B, jenis usaha lain bisa menyalakan sendiri.
+                'payment_tab' => false,
             ],
         ],
     ];
@@ -89,7 +104,7 @@ class Store extends Model
     public const FEATURE_KEYS = [
         'dine_in', 'tables', 'kitchen_queue', 'recipes', 'daily_shopping',
         'parking', 'delivery', 'members', 'product_stock', 'expiry', 'service_queue',
-        'inventory',
+        'inventory', 'payment_tab',
     ];
 
     protected $appends = ['features', 'business_type_label', 'item_label'];

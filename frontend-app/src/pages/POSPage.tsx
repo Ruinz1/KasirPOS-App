@@ -408,6 +408,21 @@ export default function POSPage() {
       toast.info(`Mengedit pesanan #${order.daily_number || order.id}`);
     }
 
+    // Datang dari tab Pembayaran lewat tombol "Tambah": masuk ke mode tambah
+    // pesanan untuk order yang sudah ada. Item yang dipilih nanti menjadi BATCH
+    // BARU (POST /orders/{id}/items), bukan mengubah pesanan aslinya — itulah
+    // yang membuat tambahan masuk sebagai kartu tersendiri di belakang antrian.
+    if (location.state?.addToOrder) {
+      const order = location.state.addToOrder;
+      setAddToOrderId(order.id);
+      setCustomerName(order.customer_name && order.customer_name !== 'Pelanggan Umum' ? order.customer_name : '');
+      setOrderType(order.order_type || 'dine_in');
+      setSelectedTableId(order.table_id ?? order.table?.id ?? null);
+      setCart([]);
+      window.history.replaceState({}, '');
+      toast.info(`Menambahkan pesanan untuk #${order.daily_number}`);
+    }
+
     // Datang dari halaman Meja lewat tombol "Tambah Pesanan": langsung set dine-in dengan
     // nomor meja tsb terpilih. Keranjang dibiarkan kosong — pesanan tambahan jadi nota baru.
     if (location.state?.presetTable) {

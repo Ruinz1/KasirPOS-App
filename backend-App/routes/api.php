@@ -147,6 +147,9 @@ Route::middleware(['auth:sanctum'])->group(function () {
     Route::post('/orders/{order}/items', [OrderController::class, 'addItems']);
     // Bayar tambahan terpisah (metode bayar bisa beda tiap batch)
     Route::post('/order-batches/{batch}/pay', [OrderController::class, 'payBatch']);
+
+    // Tab Pembayaran: daftar pesanan hari ini + status bayarnya (ringan, khusus layar pelunasan)
+    Route::get('/payment-tab/orders', [\App\Http\Controllers\Api\PaymentTabController::class, 'index']);
     Route::post('/orders/{order}/payment-proof', [OrderController::class, 'uploadPaymentProof']);
     Route::put('/orders/{order}/details', [OrderController::class, 'updateOrderDetails']);
     // Bayar per orang (per menu)
