@@ -183,6 +183,35 @@ export function flattenOrdersToCards<T extends QueueOrderBase>(orders: T[]): Que
     return cards;
 }
 
+/** Item ini dikerjakan dapur? Yaitu item yang PUNYA kategori dapur. */
+export const hasKitchenCategory = (item: QueueItem) => !!item.menu_item?.kitchen_category;
+
+/**
+ * Saring kartu ke item yang BENAR-BENAR dikerjakan dapur.
+ *
+ * Papan antrian dapur sebelumnya menampilkan semua item non-minuman, termasuk
+ * yang tidak perlu dimasak (mis. snack kemasan, kerupuk, rokok). Dapur jadi
+ * harus memilah sendiri mana yang pekerjaannya.
+ *
+ * Sekarang yang dikirim ke belakang hanya item yang punya kategori dapur
+ * (Bakso, Nasi Goreng, dst). Kartu yang jadi kosong setelah disaring ikut
+ * dibuang dari papan dapur.
+ *
+ * PENTING: menu yang kategori dapurnya belum diisi TIDAK akan muncul di papan
+ * dapur. Halaman Menu menampilkan peringatan untuk menu makanan yang belum
+ * punya kategori dapur supaya tidak ada pesanan yang terlewat diam-diam.
+ */
+export function filterCardsToKitchenOnly<T extends QueueOrderBase>(
+    cards: QueueCard<T>[],
+): QueueCard<T>[] {
+    return cards
+        .map(card => {
+            const items = card.items.filter(hasKitchenCategory);
+            return items.length > 0 ? { ...card, items } : null;
+        })
+        .filter((card): card is QueueCard<T> => card !== null);
+}
+
 /** Kartu disembunyikan jika semua section yang dimilikinya sudah selesai */
 export function shouldHideCard(card: QueueCard<any>): boolean {
     const hasFood = card.items.some(isFoodItem);
@@ -197,16 +226,28 @@ export function shouldHideCard(card: QueueCard<any>): boolean {
 }
 
 /**
- * Kartu dari order yang sama dikelompokkan berdekatan (FIFO antar-order),
- * di dalam grup diurutkan nomor batch.
+ * FIFO MURNI per kartu: urut berdasarkan kapan KARTU ITU dibuat, bukan kapan
+ * order induknya dibuat.
+ *
+ * Dulu kartu dikelompokkan per order, sehingga pesanan tambahan untuk order
+ * lama "melompat" ke posisi order itu. Contoh: antrian no. 27 sudah lama
+ * masuk, lalu pelanggan menambah pesanan — kartu tambahannya muncul tepat di
+ * sebelah kartu no. 27, mendahului pesanan no. 28-30 yang datang lebih dulu.
+ * Dapur jadi kacau karena urutan kerjanya tidak lagi sesuai waktu datang.
+ *
+ * Sekarang kartu tambahan memakai waktu BATCH-nya sendiri (cardCreatedAt),
+ * jadi ia masuk ke belakang antrian seperti pesanan baru. Kartunya tetap
+ * menampilkan nomor order asal (mis. "No. 27 - Tambahan 1") supaya kasir
+ * tahu ini milik pelanggan yang mana saat mengantar.
  */
 export function sortCardsGrouped<T extends QueueOrderBase>(cards: QueueCard<T>[]): QueueCard<T>[] {
     return [...cards].sort((a, b) => {
-        if (a.order.id !== b.order.id) {
-            const timeDiff =
-                new Date(a.order.created_at).getTime() - new Date(b.order.created_at).getTime();
-            return timeDiff || a.order.id - b.order.id;
-        }
+        const timeDiff =
+            new Date(a.cardCreatedAt).getTime() - new Date(b.cardCreatedAt).getTime();
+        if (timeDiff) return timeDiff;
+        // Waktu sama persis (mis. batch dibuat di detik yang sama): jaga urutan
+        // tetap stabil & dapat diprediksi.
+        if (a.order.id !== b.order.id) return a.order.id - b.order.id;
         return a.batchNumber - b.batchNumber;
     });
 }

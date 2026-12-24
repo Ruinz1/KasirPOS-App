@@ -33,6 +33,8 @@ import {
     QueueItem as OrderItem,
     flattenOrdersToCards,
     sortCardsGrouped,
+    filterCardsToKitchenOnly,
+    hasKitchenCategory,
     shouldHideCard,
     filterCardsByQueueScope,
     cardStatusEndpoint,
@@ -504,10 +506,19 @@ const FoodQueuePage = () => {
             const data: QueueOrder[] = res.data;
             const isChanged = JSON.stringify(data) !== JSON.stringify(prevOrdersRef.current);
             if (isChanged) {
+                // Hanya item yang dikerjakan dapur (punya kategori dapur) yang
+                // dikirim ke papan ini, supaya dapur tidak perlu memilah snack
+                // kemasan / barang jadi yang tidak perlu dimasak.
+                //
+                // Pengaman: bila SATU PUN menu di toko ini belum punya kategori
+                // dapur, penyaringan dilewati dan papan tampil seperti semula.
+                // Tanpa pengaman ini, toko yang belum mengisi kategori dapur
+                // akan melihat papan dapurnya kosong total.
+                const scoped = filterCardsByQueueScope(flattenOrdersToCards(data), queueScope, user?.id)
+                    .filter(c => !shouldHideCard(c) && c.items.some(isFoodItem));
+                const anyKitchenCategory = scoped.some(c => c.items.some(hasKitchenCategory));
                 const foodCards = sortCardsGrouped(
-                    filterCardsByQueueScope(flattenOrdersToCards(data), queueScope, user?.id).filter(
-                        c => !shouldHideCard(c) && c.items.some(isFoodItem)
-                    )
+                    anyKitchenCategory ? filterCardsToKitchenOnly(scoped) : scoped
                 );
 
                 // Notifikasi dibandingkan per-kartu supaya batch tambahan baru ikut berbunyi

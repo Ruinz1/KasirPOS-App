@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { CopyMenuDialog } from '@/components/menu/CopyMenuDialog';
-import { Copy } from 'lucide-react';
+import { Copy, AlertTriangle } from 'lucide-react';
 import api from '@/lib/api';
 import { useVisiblePolling } from '@/hooks/useVisiblePolling';
 import { MainLayout } from '@/components/layout/MainLayout';
@@ -228,6 +228,18 @@ export default function MenuPage() {
         : String(item.kitchen_category_id ?? '') === kitchenFilter);
     return matchesSearch && matchesCategory && matchesKitchen;
   });
+
+  /**
+   * Menu MAKANAN yang belum punya kategori dapur.
+   *
+   * Papan Antrian Dapur hanya menampilkan item yang punya kategori dapur, jadi
+   * menu di daftar ini tidak akan pernah muncul di layar dapur. Minuman &
+   * snack sengaja tidak dihitung: minuman ditangani papan Bar, dan snack
+   * kemasan memang tidak perlu dimasak.
+   */
+  const uncategorizedKitchenItems = menuItems.filter(
+    (i) => !i.kitchen_category_id && (i.category || '').toLowerCase() === 'makanan',
+  );
 
   const handleAddIngredient = () => {
     if (newIngredient.inventory_item_id && newIngredient.amount) {
@@ -1151,6 +1163,36 @@ export default function MenuPage() {
             )}
           </div>
         </div>
+
+        {/* Peringatan: menu makanan yang belum punya kategori dapur TIDAK akan
+            muncul di papan antrian dapur. Tanpa peringatan ini, pesanan bisa
+            terbayar tapi tidak pernah sampai ke dapur. */}
+        {uncategorizedKitchenItems.length > 0 && (
+          <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="font-semibold text-amber-600 dark:text-amber-400">
+                  {uncategorizedKitchenItems.length} menu makanan belum punya kategori dapur
+                </p>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Menu tanpa kategori dapur <strong>tidak muncul di papan Antrian Dapur</strong>,
+                  jadi pesanannya bisa terlewat tidak dimasak. Lengkapi kategori dapurnya:
+                </p>
+                <p className="text-sm mt-2 break-words">
+                  {uncategorizedKitchenItems.map(i => i.name).join(', ')}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { setSelectedCategoryFilter(null); setKitchenFilter('none'); }}
+                  className="mt-3 text-sm font-medium text-amber-600 dark:text-amber-400 underline underline-offset-4"
+                >
+                  Tampilkan menu yang belum dikelompokkan
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Category Filters */}
         <div className="flex gap-2 overflow-x-auto pb-4 mb-2 no-scrollbar">
