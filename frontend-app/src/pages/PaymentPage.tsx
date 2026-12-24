@@ -12,7 +12,7 @@ import { CardGridSkeleton } from '@/components/skeletons';
 import { toast } from 'sonner';
 import {
     HandCoins, Plus, Search, CheckCircle2, AlertCircle, Clock,
-    Utensils, ShoppingBag, Bike, Banknote, CreditCard, QrCode, Printer,
+    Utensils, ShoppingBag, Bike, Banknote, CreditCard, QrCode, Printer, Receipt,
 } from 'lucide-react';
 import {
     Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
@@ -126,6 +126,8 @@ export default function PaymentPage() {
     const [payBatch, setPayBatch] = useState<{ batch: QueueBatch; order: PaymentOrder } | null>(null);
     /** Pesanan yang notanya sedang disiapkan untuk dicetak */
     const [printData, setPrintData] = useState<PaymentReceiptData | null>(null);
+    /** Pesanan yang notanya sedang dibuka di jendela */
+    const [notaOrder, setNotaOrder] = useState<PaymentOrder | null>(null);
 
     const fetchOrders = useCallback(async (silent = false) => {
         try {
@@ -320,6 +322,7 @@ export default function PaymentPage() {
                                 onPayBatch={(batch) => setPayBatch({ batch, order })}
                                 onAdd={() => navigate('/pos', { state: { addToOrder: order } })}
                                 onPrint={() => setPrintOrder(order)}
+                                onOpenNota={() => setNotaOrder(order)}
                             />
                         ))}
                     </div>
@@ -406,6 +409,151 @@ export default function PaymentPage() {
                 </DialogContent>
             </Dialog>
 
+            {/* Jendela nota — tampilan baca untuk memastikan isi pesanan.
+                Dibuka dari kartu, bisa langsung dicetak bila sudah lunas. */}
+            <Dialog open={!!notaOrder} onOpenChange={(o) => !o && setNotaOrder(null)}>
+                <DialogContent className="sm:max-w-md max-h-[85vh] overflow-y-auto">
+                    <DialogHeader>
+                        <DialogTitle className="font-display flex items-center gap-2 flex-wrap">
+                            <span>Nota #{notaOrder?.daily_number}</span>
+                            {notaOrder && (
+                                <span className={`px-2 py-0.5 rounded-full text-xs font-semibold border ${STATE_META[notaOrder.pay_state].badge}`}>
+                                    {STATE_META[notaOrder.pay_state].label}
+                                </span>
+                            )}
+                        </DialogTitle>
+                    </DialogHeader>
+
+                    {notaOrder && (
+                        <div className="space-y-3 text-sm">
+                            <div className="text-xs text-muted-foreground space-y-0.5">
+                                <div className="flex justify-between gap-2">
+                                    <span>Pelanggan</span>
+                                    <span className="font-medium text-foreground text-right break-words">
+                                        {notaOrder.customer_name || 'Tanpa nama'}
+                                    </span>
+                                </div>
+                                <div className="flex justify-between gap-2">
+                                    <span>Tipe</span>
+                                    <span className="font-medium text-foreground">
+                                        {(ORDER_TYPE_META[notaOrder.order_type] ?? ORDER_TYPE_META.dine_in).label}
+                                    </span>
+                                </div>
+                                {notaOrder.table && (
+                                    <div className="flex justify-between gap-2">
+                                        <span>Meja</span>
+                                        <span className="font-medium text-foreground">
+                                            {notaOrder.table.table_number}
+                                        </span>
+                                    </div>
+                                )}
+                                <div className="flex justify-between gap-2">
+                                    <span>Waktu</span>
+                                    <span className="font-medium text-foreground">
+                                        {timeOf(notaOrder.created_at)}
+                                    </span>
+                                </div>
+                                {notaOrder.cashier_name && (
+                                    <div className="flex justify-between gap-2">
+                                        <span>Kasir</span>
+                                        <span className="font-medium text-foreground">
+                                            {notaOrder.cashier_name}
+                                        </span>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="border-t border-dashed pt-2 space-y-1.5">
+                                {notaOrder.items.map(it => (
+                                    <div key={it.id} className="flex items-start justify-between gap-2">
+                                        <span className="min-w-0">
+                                            <span className="font-semibold">{it.quantity}x</span>{' '}
+                                            <span className="break-words">{it.menu_item?.name ?? 'Item'}</span>
+                                            {it.is_takeaway && (
+                                                <span className="ml-1 text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                                                    BUNGKUS
+                                                </span>
+                                            )}
+                                            {it.note && (
+                                                <span className="block text-xs text-muted-foreground italic">
+                                                    {it.note}
+                                                </span>
+                                            )}
+                                        </span>
+                                        <span className="text-muted-foreground shrink-0 tabular-nums">
+                                            {formatCurrency(Number(it.price) * it.quantity)}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+
+                            {/* Tambahan ditampilkan terpisah dengan status bayarnya masing-masing */}
+                            {(notaOrder.batches ?? []).map(b => (
+                                <div key={b.id} className="border-t border-dotted pt-2">
+                                    <div className="flex items-center justify-between gap-2 mb-1">
+                                        <span className="text-xs font-semibold">
+                                            Tambahan {b.batch_number}
+                                        </span>
+                                        <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                            b.payment_status === 'paid'
+                                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                                : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                                        }`}>
+                                            {b.payment_status === 'paid' ? 'LUNAS' : 'BELUM DIBAYAR'}
+                                        </span>
+                                    </div>
+                                    {(b.items ?? []).map(it => (
+                                        <div key={it.id} className="flex items-start justify-between gap-2">
+                                            <span className="min-w-0">
+                                                <span className="font-semibold">{it.quantity}x</span>{' '}
+                                                <span className="break-words">{it.menu_item?.name ?? 'Item'}</span>
+                                            </span>
+                                            <span className="text-muted-foreground shrink-0 tabular-nums">
+                                                {formatCurrency(Number(it.price) * it.quantity)}
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            ))}
+
+                            <div className="border-t pt-2 space-y-1">
+                                {notaOrder.tax_amount > 0 && (
+                                    <div className="flex justify-between text-xs text-muted-foreground">
+                                        <span>Pajak</span>
+                                        <span>{formatCurrency(notaOrder.tax_amount)}</span>
+                                    </div>
+                                )}
+                                <div className="flex justify-between font-bold text-base">
+                                    <span>Total</span>
+                                    <span>{formatCurrency(notaOrder.total)}</span>
+                                </div>
+                                {notaOrder.outstanding > 0 && (
+                                    <div className="flex justify-between font-semibold text-red-500">
+                                        <span>Sisa tagihan</span>
+                                        <span>{formatCurrency(notaOrder.outstanding)}</span>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    <DialogFooter className="gap-2 sm:gap-2">
+                        <Button variant="outline" onClick={() => setNotaOrder(null)}>Tutup</Button>
+                        {/* Cetak hanya untuk yang sudah lunas — nota belum lunas
+                            berisiko dikira bukti pembayaran. */}
+                        {notaOrder?.payment_status === 'paid' ? (
+                            <Button onClick={() => { setPrintOrder(notaOrder); setNotaOrder(null); }}>
+                                <Printer className="w-4 h-4 mr-1" />Cetak Nota
+                            </Button>
+                        ) : notaOrder ? (
+                            <Button onClick={() => { openPayDialog(notaOrder); setNotaOrder(null); }}>
+                                <HandCoins className="w-4 h-4 mr-1" />Bayar
+                            </Button>
+                        ) : null}
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
             {/* Nota cetak (tersembunyi di layar, muncul hanya saat dicetak) */}
             <PaymentOrderReceipt data={printData} />
 
@@ -445,17 +593,26 @@ function FilterTile({ active, onClick, label, value, tone, icon: Icon }: {
     );
 }
 
-function OrderCard({ order, onPay, onPayBatch, onAdd, onPrint }: {
+function OrderCard({ order, onPay, onPayBatch, onAdd, onPrint, onOpenNota }: {
     order: PaymentOrder;
     onPay: () => void;
     onPayBatch: (batch: QueueBatch) => void;
     onAdd: () => void;
     onPrint: () => void;
+    onOpenNota: () => void;
 }) {
     const meta = STATE_META[order.pay_state];
     const typeMeta = ORDER_TYPE_META[order.order_type] ?? ORDER_TYPE_META.dine_in;
     const TypeIcon = typeMeta.icon;
     const unpaidBatches = (order.batches ?? []).filter(b => b.payment_status === 'pending');
+
+    // Jumlah porsi (bukan jumlah baris) + cuplikan nama, supaya saat tertutup
+    // kasir masih punya gambaran isi pesanannya.
+    const itemCount = order.items.reduce((n, it) => n + it.quantity, 0);
+    const firstItemNames = order.items
+        .slice(0, 2)
+        .map(it => it.menu_item?.name ?? 'Item')
+        .join(', ') + (order.items.length > 2 ? ', …' : '');
 
     return (
         <div className={`rounded-2xl border-2 bg-card p-4 flex flex-col gap-3 ${meta.ring}`}>
@@ -491,32 +648,21 @@ function OrderCard({ order, onPay, onPayBatch, onAdd, onPrint }: {
                 </span>
             </div>
 
-            {/* Rincian pesanan — supaya kasir tahu isi pesanannya tanpa membuka
-                halaman lain saat menerima pembayaran. */}
+            {/* Kartu sengaja ringkas: isi pesanan dibuka di jendela nota agar
+                banyak pesanan tetap muat dalam satu layar. */}
             {order.items.length > 0 && (
-                <div className="rounded-xl bg-secondary/40 p-2.5 space-y-1">
-                    {order.items.map(it => (
-                        <div key={it.id} className="flex items-start justify-between gap-2 text-sm">
-                            <span className="min-w-0">
-                                <span className="font-semibold">{it.quantity}x</span>{' '}
-                                <span className="break-words">{it.menu_item?.name ?? 'Item'}</span>
-                                {it.is_takeaway && (
-                                    <span className="ml-1 text-[10px] font-bold text-amber-600 dark:text-amber-400">
-                                        BUNGKUS
-                                    </span>
-                                )}
-                                {it.note && (
-                                    <span className="block text-xs text-muted-foreground italic">
-                                        {it.note}
-                                    </span>
-                                )}
-                            </span>
-                            <span className="text-muted-foreground shrink-0 tabular-nums">
-                                {formatCurrency(Number(it.price) * it.quantity)}
-                            </span>
-                        </div>
-                    ))}
-                </div>
+                <button
+                    type="button"
+                    onClick={onOpenNota}
+                    className="flex items-center justify-between gap-2 w-full text-left text-xs font-semibold text-muted-foreground hover:text-foreground transition-colors"
+                >
+                    {/* truncate: nama menu panjang tidak boleh mendorong ikon keluar kartu */}
+                    <span className="truncate min-w-0">
+                        {itemCount} item
+                        {firstItemNames && <span className="font-normal"> · {firstItemNames}</span>}
+                    </span>
+                    <Receipt className="w-4 h-4 shrink-0" />
+                </button>
             )}
 
             {/* Tambahan yang belum dibayar — tiap baris bisa dibayar sendiri */}
