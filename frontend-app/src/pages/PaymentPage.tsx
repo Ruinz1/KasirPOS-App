@@ -5,13 +5,14 @@ import { MainLayout } from '@/components/layout/MainLayout';
 import { formatCurrency } from '@/utils/calculations';
 import { useVisiblePolling } from '@/hooks/useVisiblePolling';
 import { PayBatchDialog } from '@/components/PayBatchDialog';
+import { PaymentOrderReceipt, type PaymentReceiptData } from '@/components/PaymentOrderReceipt';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { CardGridSkeleton } from '@/components/skeletons';
 import { toast } from 'sonner';
 import {
     HandCoins, Plus, Search, CheckCircle2, AlertCircle, Clock,
-    Utensils, ShoppingBag, Bike, Banknote, CreditCard, QrCode,
+    Utensils, ShoppingBag, Bike, Banknote, CreditCard, QrCode, Printer,
 } from 'lucide-react';
 import {
     Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
@@ -44,11 +45,32 @@ interface PaymentOrder {
     payment_status: 'paid' | 'pending';
     payment_method: string | null;
     queue_status: string;
-    items: unknown[];
+    items: PaymentItem[];
     batches: QueueBatch[];
     pay_state: PayState;
     outstanding: number;
     unpaid_batch_count: number;
+    // Rincian untuk nota
+    subtotal: number;
+    discount_amount: number;
+    promo_discount: number;
+    tax_amount: number;
+    tax_percentage: number;
+    tax_inclusive: boolean;
+    paid_amount: number;
+    change_amount: number;
+    parking_fee: number;
+    delivery_fee: number;
+    cashier_name: string | null;
+}
+
+interface PaymentItem {
+    id: number;
+    quantity: number;
+    price: number | string;
+    note: string | null;
+    is_takeaway?: boolean;
+    menu_item: { id: number; name: string; category?: string } | null;
 }
 
 interface Summary {
@@ -102,6 +124,8 @@ export default function PaymentPage() {
 
     // Dialog bayar tambahan (komponen yang sudah ada)
     const [payBatch, setPayBatch] = useState<{ batch: QueueBatch; order: PaymentOrder } | null>(null);
+    /** Pesanan yang notanya sedang disiapkan untuk dicetak */
+    const [printData, setPrintData] = useState<PaymentReceiptData | null>(null);
 
     const fetchOrders = useCallback(async (silent = false) => {
         try {
@@ -133,6 +157,66 @@ export default function PaymentPage() {
             );
         });
     }, [orders, search, filter]);
+
+    /**
+     * Siapkan nota lalu cetak.
+     *
+     * Nota dirender ke DOM dulu (lewat state), baru window.print() dipanggil
+     * pada frame berikutnya — kalau langsung dicetak, elemen notanya belum ada
+     * dan hasil cetaknya kosong. Logo toko ditunggu selesai dimuat agar tidak
+     * tercetak separuh.
+     */
+    const setPrintOrder = (order: PaymentOrder) => {
+        setPrintData({
+            dailyNumber: order.daily_number,
+            customerName: order.customer_name,
+            orderType: order.order_type,
+            tableNumber: order.table?.table_number ?? null,
+            createdAt: order.created_at,
+            items: order.items,
+            batches: order.batches ?? [],
+            subtotal: order.subtotal,
+            discountAmount: order.discount_amount,
+            promoDiscount: order.promo_discount,
+            taxAmount: order.tax_amount,
+            taxPercentage: order.tax_percentage,
+            parkingFee: order.parking_fee,
+            deliveryFee: order.delivery_fee,
+            total: order.total,
+            paidAmount: order.paid_amount,
+            changeAmount: order.change_amount,
+            paymentMethod: order.payment_method,
+            cashierName: order.cashier_name,
+        });
+    };
+
+    // Cetak setelah nota benar-benar tergambar di DOM.
+    useEffect(() => {
+        if (!printData) return;
+        let done = false;
+        const fire = () => {
+            if (done) return;
+            done = true;
+            window.print();
+        };
+        const imgs = Array.from(
+            document.querySelectorAll<HTMLImageElement>('#receipt-print img'),
+        ).filter(img => !img.complete);
+
+        if (imgs.length === 0) {
+            const id = requestAnimationFrame(fire);
+            return () => cancelAnimationFrame(id);
+        }
+        let left = imgs.length;
+        const onDone = () => { left -= 1; if (left <= 0) fire(); };
+        imgs.forEach(img => {
+            img.addEventListener('load', onDone, { once: true });
+            img.addEventListener('error', onDone, { once: true });
+        });
+        // Jangan menggantung bila gambar tidak pernah selesai dimuat
+        const t = setTimeout(fire, 2000);
+        return () => clearTimeout(t);
+    }, [printData]);
 
     const openPayDialog = (order: PaymentOrder) => {
         setPayOrder(order);
@@ -235,6 +319,7 @@ export default function PaymentPage() {
                                 onPay={() => openPayDialog(order)}
                                 onPayBatch={(batch) => setPayBatch({ batch, order })}
                                 onAdd={() => navigate('/pos', { state: { addToOrder: order } })}
+                                onPrint={() => setPrintOrder(order)}
                             />
                         ))}
                     </div>
@@ -321,6 +406,9 @@ export default function PaymentPage() {
                 </DialogContent>
             </Dialog>
 
+            {/* Nota cetak (tersembunyi di layar, muncul hanya saat dicetak) */}
+            <PaymentOrderReceipt data={printData} />
+
             {/* Bayar tambahan — pakai dialog yang sudah ada */}
             <PayBatchDialog
                 batch={payBatch?.batch ?? null}
@@ -357,11 +445,12 @@ function FilterTile({ active, onClick, label, value, tone, icon: Icon }: {
     );
 }
 
-function OrderCard({ order, onPay, onPayBatch, onAdd }: {
+function OrderCard({ order, onPay, onPayBatch, onAdd, onPrint }: {
     order: PaymentOrder;
     onPay: () => void;
     onPayBatch: (batch: QueueBatch) => void;
     onAdd: () => void;
+    onPrint: () => void;
 }) {
     const meta = STATE_META[order.pay_state];
     const typeMeta = ORDER_TYPE_META[order.order_type] ?? ORDER_TYPE_META.dine_in;
@@ -402,6 +491,34 @@ function OrderCard({ order, onPay, onPayBatch, onAdd }: {
                 </span>
             </div>
 
+            {/* Rincian pesanan — supaya kasir tahu isi pesanannya tanpa membuka
+                halaman lain saat menerima pembayaran. */}
+            {order.items.length > 0 && (
+                <div className="rounded-xl bg-secondary/40 p-2.5 space-y-1">
+                    {order.items.map(it => (
+                        <div key={it.id} className="flex items-start justify-between gap-2 text-sm">
+                            <span className="min-w-0">
+                                <span className="font-semibold">{it.quantity}x</span>{' '}
+                                <span className="break-words">{it.menu_item?.name ?? 'Item'}</span>
+                                {it.is_takeaway && (
+                                    <span className="ml-1 text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                                        BUNGKUS
+                                    </span>
+                                )}
+                                {it.note && (
+                                    <span className="block text-xs text-muted-foreground italic">
+                                        {it.note}
+                                    </span>
+                                )}
+                            </span>
+                            <span className="text-muted-foreground shrink-0 tabular-nums">
+                                {formatCurrency(Number(it.price) * it.quantity)}
+                            </span>
+                        </div>
+                    ))}
+                </div>
+            )}
+
             {/* Tambahan yang belum dibayar — tiap baris bisa dibayar sendiri */}
             {unpaidBatches.length > 0 && (
                 <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-2.5 space-y-2">
@@ -429,6 +546,13 @@ function OrderCard({ order, onPay, onPayBatch, onAdd }: {
                 <Button variant="outline" className="flex-1" onClick={onAdd}>
                     <Plus className="w-4 h-4 mr-1" />Tambah
                 </Button>
+                {/* Cetak nota hanya setelah lunas — mencetak bon yang belum
+                    dibayar berisiko dikira bukti pembayaran. */}
+                {order.payment_status === 'paid' && (
+                    <Button variant="outline" size="icon" onClick={onPrint} title="Cetak nota">
+                        <Printer className="w-4 h-4" />
+                    </Button>
+                )}
                 {order.payment_status === 'pending' && (
                     <Button className="flex-1" onClick={onPay}>
                         <HandCoins className="w-4 h-4 mr-1" />Bayar
