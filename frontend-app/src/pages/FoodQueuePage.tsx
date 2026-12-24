@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import api from "@/lib/api";
 import { isBonusItemNote } from "@/lib/utils";
 import { Card, CardContent } from "@/components/ui/card";
@@ -11,7 +11,7 @@ import { useQueueScope } from "@/hooks/useQueueScope";
 import { useQueuePolling } from "@/hooks/useQueuePolling";
 import {
     ClipboardList, CheckCircle2, Clock, Package, Undo2,
-    Utensils, Pencil, RefreshCw, ChefHat, Maximize2, Minimize2, Timer
+    Utensils, Pencil, RefreshCw, ChefHat, Maximize2, Minimize2, Timer, AlertTriangle
 } from "lucide-react";
 import { MainLayout } from "@/components/layout/MainLayout";
 import { StatCardsSkeleton, CardGridSkeleton } from "@/components/skeletons";
@@ -396,10 +396,34 @@ const OrderCard = ({
 };
 
 // ─── Halaman Utama ───────────────────────────────────────────────────────────
+/**
+ * Kategori dapur mana yang sedang ditampilkan di papan ini.
+ *
+ * Disimpan per perangkat (localStorage) supaya pilihan tidak hilang saat layar
+ * dapur di-refresh atau mati-nyala. Sengaja TIDAK disimpan ke server: tiap
+ * layar dapur boleh fokus ke kategori yang berbeda (layar tukang bakso vs
+ * layar tukang goreng) tanpa saling mengubah.
+ *
+ * Nilai kosong (set kosong) = tampilkan SEMUA kategori, bukan "sembunyikan
+ * semua". Itu perilaku paling aman bila setelan rusak/terhapus.
+ */
+const KITCHEN_FILTER_KEY = "food-queue-kitchen-filter";
+
+const loadKitchenFilter = (): number[] => {
+    try {
+        const raw = localStorage.getItem(KITCHEN_FILTER_KEY);
+        const parsed = raw ? JSON.parse(raw) : null;
+        return Array.isArray(parsed) ? parsed.filter((n) => typeof n === "number") : [];
+    } catch {
+        return [];
+    }
+};
+
 const FoodQueuePage = () => {
     const [cards, setCards] = useState<QueueCard<QueueOrder>[]>([]);
+    /** id kategori dapur yang dipilih; kosong = semua kategori tampil */
+    const [kitchenFilter, setKitchenFilter] = useState<number[]>(loadKitchenFilter);
     const [loading, setLoading] = useState(true);
-    const [pendingCount, setPendingCount] = useState(0);
     const [completedToday, setCompletedToday] = useState(0);
     const [editingNotes, setEditingNotes] = useState<number | null>(null);
     const [notesValue, setNotesValue] = useState("");
@@ -535,7 +559,6 @@ const FoodQueuePage = () => {
                 }
 
                 setCards(foodCards);
-                setPendingCount(foodCards.filter(c => c.queue_status !== "completed").length);
                 prevOrdersRef.current = data;
                 prevCardKeysRef.current = foodCards.map(c => c.cardKey);
             }
@@ -612,6 +635,60 @@ const FoodQueuePage = () => {
     };
 
     // ── Render ──────────────────────────────────────────────────────────────
+    // Daftar kategori dapur yang BENAR-BENAR ada di antrian saat ini, diurutkan
+    // sesuai sort_order yang diatur di halaman Menu. Diturunkan dari kartu yang
+    // ada (bukan panggil API lagi) supaya selalu sinkron dengan isi papan.
+    const availableCategories = useMemo(() => {
+        const map = new Map<number, { id: number; name: string; color: string; sort_order: number; count: number }>();
+        for (const card of cards) {
+            for (const item of card.items) {
+                const kc = item.menu_item?.kitchen_category;
+                if (!kc) continue;
+                const found = map.get(kc.id);
+                if (found) found.count += 1;
+                else map.set(kc.id, { ...kc, count: 1 });
+            }
+        }
+        return [...map.values()].sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name));
+    }, [cards]);
+
+    // Kartu yang benar-benar ditampilkan setelah filter kategori diterapkan.
+    // Filter kosong = tampilkan semua. Item di luar kategori terpilih dibuang
+    // dari kartu, dan kartu yang jadi kosong ikut hilang.
+    const visibleCards = useMemo(() => {
+        if (kitchenFilter.length === 0) return cards;
+        const allowed = new Set(kitchenFilter);
+        return cards
+            .map(card => {
+                const items = card.items.filter(i => {
+                    const id = i.menu_item?.kitchen_category?.id;
+                    return id != null && allowed.has(id);
+                });
+                return items.length > 0 ? { ...card, items } : null;
+            })
+            .filter((c): c is QueueCard<QueueOrder> => c !== null);
+    }, [cards, kitchenFilter]);
+
+    // Angka di header mengikuti kartu yang TAMPIL, supaya tidak membingungkan
+    // saat papan sedang disaring per kategori.
+    const pendingCount = useMemo(
+        () => visibleCards.filter(c => c.queue_status !== "completed").length,
+        [visibleCards],
+    );
+
+    const toggleCategory = (id: number) => {
+        setKitchenFilter(prev => {
+            const next = prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id];
+            try { localStorage.setItem(KITCHEN_FILTER_KEY, JSON.stringify(next)); } catch { /* abaikan */ }
+            return next;
+        });
+    };
+
+    const clearCategoryFilter = () => {
+        setKitchenFilter([]);
+        try { localStorage.removeItem(KITCHEN_FILTER_KEY); } catch { /* abaikan */ }
+    };
+
     if (loading) {
         return (
             <MainLayout>
@@ -662,7 +739,7 @@ const FoodQueuePage = () => {
                             </div>
                             <div className="w-px h-8 bg-white/30" />
                             <div className="text-center">
-                                <div className={`font-bold ${isFullscreen ? "text-xl" : "text-2xl"}`}>{cards.length}</div>
+                                <div className={`font-bold ${isFullscreen ? "text-xl" : "text-2xl"}`}>{visibleCards.length}</div>
                                 <div className="text-[11px] text-orange-100">Antrian</div>
                             </div>
                         </div>
@@ -685,22 +762,111 @@ const FoodQueuePage = () => {
                 </div>
             </div>
 
+            {/* Filter kategori dapur — pilih kategori mana yang dikerjakan di papan ini.
+                Pilihan tersimpan per perangkat, jadi layar dapur bisa fokus ke
+                kategorinya sendiri tanpa mengubah layar lain. */}
+            {availableCategories.length > 0 && (
+                <div className={`border-b bg-white/70 dark:bg-background/70 backdrop-blur ${isFullscreen ? "px-3 py-2" : "px-6 py-3"}`}>
+                    <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-muted-foreground mr-1">
+                            Tampilkan:
+                        </span>
+
+                        <button
+                            type="button"
+                            onClick={clearCategoryFilter}
+                            className={`px-3 py-1.5 rounded-full text-xs font-semibold border-2 transition-all ${
+                                kitchenFilter.length === 0
+                                    ? "bg-orange-500 text-white border-orange-500"
+                                    : "bg-transparent border-border hover:border-orange-400"
+                            }`}
+                        >
+                            Semua
+                        </button>
+
+                        {availableCategories.map(cat => {
+                            const active = kitchenFilter.includes(cat.id);
+                            return (
+                                <button
+                                    key={cat.id}
+                                    type="button"
+                                    onClick={() => toggleCategory(cat.id)}
+                                    className={`px-3 py-1.5 rounded-full text-xs font-semibold border-2 transition-all inline-flex items-center gap-1.5 ${
+                                        active
+                                            ? "text-white border-transparent"
+                                            : "bg-transparent border-border hover:border-orange-400"
+                                    }`}
+                                    style={active ? { backgroundColor: cat.color || "#f97316" } : undefined}
+                                >
+                                    <span
+                                        className="w-2 h-2 rounded-full shrink-0"
+                                        style={{ backgroundColor: active ? "rgba(255,255,255,.9)" : (cat.color || "#f97316") }}
+                                    />
+                                    {cat.name}
+                                    <span className={active ? "text-white/80" : "text-muted-foreground"}>
+                                        {cat.count}
+                                    </span>
+                                </button>
+                            );
+                        })}
+
+                        {/* Pengingat tegas saat papan sedang disaring, supaya tidak ada
+                            yang bekerja dari papan tersaring tanpa sadar. */}
+                        {kitchenFilter.length > 0 && (
+                            <span className="ml-auto inline-flex items-center gap-2 text-xs font-semibold text-amber-600 dark:text-amber-400">
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                Papan sedang disaring
+                                <button
+                                    type="button"
+                                    onClick={clearCategoryFilter}
+                                    className="underline underline-offset-2 hover:no-underline"
+                                >
+                                    tampilkan semua
+                                </button>
+                            </span>
+                        )}
+                    </div>
+                </div>
+            )}
+
             {/* Content */}
             <div className={isFullscreen ? "p-3" : "p-6"}>
-                {cards.length === 0 ? (
+                {visibleCards.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-24 text-center">
                         <div className="bg-orange-100 dark:bg-orange-950/30 rounded-full p-6 mb-4">
                             <ChefHat className="h-14 w-14 text-orange-400" />
                         </div>
-                        <h2 className="text-xl font-semibold text-muted-foreground mb-1">Tidak ada antrian makanan</h2>
-                        <p className="text-sm text-muted-foreground">Pesanan makanan akan muncul di sini secara otomatis</p>
+                        {kitchenFilter.length > 0 && cards.length > 0 ? (
+                            <>
+                                {/* Papan kosong KARENA filter, bukan karena tidak ada pesanan.
+                                    Dibedakan tegas supaya dapur tidak mengira antrian habis. */}
+                                <h2 className="text-xl font-semibold text-muted-foreground mb-1">
+                                    Tidak ada antrian di kategori yang dipilih
+                                </h2>
+                                <p className="text-sm text-muted-foreground">
+                                    Masih ada {cards.length} antrian di kategori lain.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={clearCategoryFilter}
+                                    className="mt-3 text-sm font-semibold text-orange-600 dark:text-orange-400 underline underline-offset-4"
+                                >
+                                    Tampilkan semua kategori
+                                </button>
+                            </>
+                        ) : (
+                            <>
+                                <h2 className="text-xl font-semibold text-muted-foreground mb-1">Tidak ada antrian makanan</h2>
+                                <p className="text-sm text-muted-foreground">Pesanan makanan akan muncul di sini secara otomatis</p>
+                            </>
+                        )}
                     </div>
                 ) : (
                     <div className={`grid gap-3 ${isFullscreen
                         ? "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
                         : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5"
                     }`}>
-                        {cards.map(card => (
+                        {visibleCards.map(card => (
                             <OrderCard
                                 key={card.cardKey}
                                 card={card}
